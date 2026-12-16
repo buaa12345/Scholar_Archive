@@ -1,0 +1,686 @@
+openapi: 3.0.3
+info:
+  title: 学术成果分享平台 服务间接口（Internal API）
+  version: 1.0.0
+  description: |
+    # 服务间接口（`/internal/v1`）
+
+    本文件是 `openapi.yaml` 的配套文档，覆盖《系统架构设计说明书》9.3 节列出的服务间接口。
+    这些接口**仅在受控网络内开放**，调用方须出示服务身份（mTLS 或服务令牌），
+    **不接受浏览器令牌直接调用**，也不对公网暴露（部署拓扑中位于 CCE 集群内网、
+    ELB 只转发 `/api/v1` 流量）。
+
+    说明书第 4 章的核心接口清单（API-001 ～ API-047）只包含公网 `/api/v1` 接口；
+    本文件中的接口不对应 API 编号，其契约仍遵循同一套统一响应格式、错误码与幂等规则。
+
+    ## 说明
+
+    - 统一响应包装、错误码目录与 `openapi.yaml` 完全一致（`code=0` 表示成功）。
+    - 幂等：审核类接口以 `reviewId` 作为内部幂等凭证；索引同步按 `achievementId + version` 幂等，
+      旧版本不覆盖新版本；事件消费按 `eventId` 去重。
+    - 成果主数据只允许 `data-service` 写入；其他服务不得绕过本组接口直接写 RDS 或 CSS。
+  contact:
+    name: 锟斤拷947 项目组
+    email: api@asap.example.edu
+
+servers:
+  - url: http://portal-service.asap.svc.cluster.local
+    description: 集群内服务地址示例（CCE 内网，按目标服务替换 host）
+  - url: https://internal.asap.example.edu
+    description: 受控管理网络入口（仅运维与联调使用，需服务身份）
+
+security:
+  - serviceAuth: []
+
+tags:
+  - name: 内部-健康检查
+    description: K8s 探针与运维使用。
+  - name: 内部-认领与审核
+    description: admin-service 与 portal-service 之间的审核应用接口。
+  - name: 内部-成果与治理
+    description: data-service 的变更应用、治理批次创建与只读摘要。
+  - name: 内部-索引同步
+    description: 主数据事务提交后的索引同步（Outbox 派发器调用）。
+
+paths:
+  /internal/v1/health:
+    get:
+      tags: [内部-健康检查]
+      operationId: internalHealth
+      summary: 健康检查
+      description: |
+        K8s 存活/就绪探针与运维巡检使用。`status=UP` 表示依赖（RDS/CSS/OBS）探测通过；
+        `DEGRADED` 表示降级（例如 CSS 不可用但 RDS 可读）；`DOWN` 表示不可用。
+      security: []
+      responses:
+        '200':
+          description: 服务状态。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [service, status, checks]
+                        properties:
+                          service:
+                            type: string
+                            example: search-service
+                          status:
+                            type: string
+                            enum: [UP, DEGRADED, DOWN]
+                          version:
+                            type: string
+                            example: 1.0.0
+                          checks:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                name:
+                                  type: string
+                                  example: css
+                                status:
+                                  type: string
+                                  enum: [UP, DOWN]
+                                latencyMs:
+                                  type: integer
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/claims/{claimId}/review:
+    post:
+      tags: [内部-认领与审核]
+      operationId: internalApplyClaimReview
+      summary: 应用认领审核结论（portal-service 侧）
+      description: |
+        admin-service 以 `reviewId` 作为内部幂等凭证调用，portal-service 在本地事务内
+        校验申请版本、绑定门户、授予管理权并更新申请；事务失败回滚，**不提前返回权限已开通**。
+
+        - 同一 `reviewId` 重复调用返回首次结果，不重复授权和通知。
+        - 门户已被绑定返回 `40901`；`expectedVersion` 不符返回 `40902`。
+        - 申诉件终审受"原驳回审核员不得终审"约束，违规返回 `40301`。
+      parameters:
+        - name: claimId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Service-Id
+          in: header
+          required: true
+          description: 调用方服务身份（由服务令牌声明或 mTLS 客户端证书解析）。
+          schema:
+            type: string
+            example: admin-service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewId, decision, reviewerId, expectedVersion]
+              properties:
+                reviewId:
+                  type: string
+                  description: 内部幂等凭证。
+                decision:
+                  type: string
+                  enum: [APPROVE, RETURN, REJECT]
+                reviewerId:
+                  type: string
+                  description: 审核人账户 ID（由 admin-service 从管理员令牌解析后传入）。
+                comment:
+                  type: string
+                  nullable: true
+                checkedItems:
+                  type: array
+                  items:
+                    type: string
+                    enum: [EMAIL, IDENTITY, REPRESENTATIVE_WORKS]
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: 审核结论已应用。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [reviewId, claimId, status, portalId, version]
+                        properties:
+                          reviewId:
+                            type: string
+                          claimId:
+                            type: string
+                          status:
+                            type: string
+                            enum: [SUBMITTED, RETURNED, PENDING_REVIEW, APPROVED, REJECTED, APPEALING]
+                          portalId:
+                            type: string
+                            nullable: true
+                          version:
+                            type: integer
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/change-applications/{id}/review:
+    post:
+      tags: [内部-认领与审核]
+      operationId: internalApplyChangeReview
+      summary: 应用成果变更审核结论
+      description: |
+        更新成果变更申请状态；审核通过后由 data-service 应用变更（见
+        `/internal/v1/achievements/apply-change`），检索索引异步同步。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Service-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            example: admin-service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewId, decision, reviewerId, expectedVersion]
+              properties:
+                reviewId:
+                  type: string
+                decision:
+                  type: string
+                  enum: [APPROVE, RETURN, REJECT]
+                reviewerId:
+                  type: string
+                comment:
+                  type: string
+                  nullable: true
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: 结论已应用。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [applicationId, status, reviewSyncStatus]
+                        properties:
+                          applicationId:
+                            type: string
+                          status:
+                            type: string
+                            enum: [PENDING_REVIEW, RETURNED, APPROVED, REJECTED, APPLIED]
+                          achievementId:
+                            type: string
+                            nullable: true
+                          reviewSyncStatus:
+                            type: string
+                            enum: [NONE, PENDING, APPLIED, FAILED]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /internal/v1/governance/jobs:
+    post:
+      tags: [内部-成果与治理]
+      operationId: internalCreateGovernanceJob
+      summary: 创建治理批次
+      description: |
+        crawl-service 在采集阶段结束后、或 admin-service 在需要重新治理时创建治理批次。
+        批次按来源/分区拆分并行执行，结果通过 `GovernanceCompleted` 事件回传。
+      parameters:
+        - name: X-Service-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            example: crawl-service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sourceId]
+              properties:
+                sourceId:
+                  type: string
+                taskId:
+                  type: string
+                  nullable: true
+                  description: 关联的采集任务 ID；独立治理时为 `null`。
+                scope:
+                  type: object
+                  properties:
+                    types:
+                      type: array
+                      items:
+                        type: string
+                        enum: [PAPER, PATENT, PROJECT, AWARD]
+                    yearFrom:
+                      type: integer
+                      nullable: true
+                    yearTo:
+                      type: integer
+                      nullable: true
+                recheckOnly:
+                  type: boolean
+                  default: false
+                  description: 仅对已隔离记录重新质检。
+      responses:
+        '202':
+          description: 治理批次已创建，等待执行。
+          headers:
+            Location:
+              description: 治理批次查询地址。
+              schema:
+                type: string
+                example: /internal/v1/governance/jobs/GJ1001
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [jobId, status]
+                        properties:
+                          jobId:
+                            type: string
+                          status:
+                            type: string
+                            enum: [PENDING, RUNNING, SUCCEEDED, FAILED]
+                          acceptedRecords:
+                            type: integer
+                            minimum: 0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/achievements/apply-change:
+    post:
+      tags: [内部-成果与治理]
+      operationId: internalApplyAchievementChange
+      summary: 应用审核通过的成果变更
+      description: |
+        由 admin-service 在审核通过后调用，data-service 在**本地事务**内写入正式成果、
+        更新日志与待同步事件（Outbox），随后触发索引同步。
+        这是成果主数据的唯一写入路径，其他服务不得直接写 RDS。
+
+        - 按 `expectedVersion` 做乐观锁校验，冲突返回 `40902`。
+        - 幂等键为 `applicationId`：同一申请重复调用返回首次结果。
+      parameters:
+        - name: X-Service-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            example: admin-service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicationId, changeType, expectedVersion]
+              properties:
+                applicationId:
+                  type: string
+                changeType:
+                  type: string
+                  enum: [CREATE, CORRECTION]
+                achievementId:
+                  type: string
+                  nullable: true
+                  description: 纠错时的目标成果；新增时为空。
+                changeContent:
+                  type: object
+                  additionalProperties: true
+                  description: 审核通过的变更内容片段。
+                expectedVersion:
+                  type: integer
+                  minimum: 1
+      responses:
+        '200':
+          description: 变更已应用。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [achievementId, version, indexSyncStatus]
+                        properties:
+                          achievementId:
+                            type: string
+                          version:
+                            type: integer
+                          indexSyncStatus:
+                            type: string
+                            enum: [PENDING, APPLIED, FAILED]
+                          updatedAt:
+                            $ref: '#/components/schemas/LocalDateTime'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /internal/v1/achievements/{id}/summary:
+    get:
+      tags: [内部-成果与治理]
+      operationId: internalGetAchievementSummary
+      summary: 成果摘要（只读）
+      description: 供 portal-service、stats-service 读取成果摘要，避免跨库直连（P2 依赖单向）。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: X-Service-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            example: stats-service
+      responses:
+        '200':
+          description: 成果摘要。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        $ref: '#/components/schemas/AchievementSummary'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /internal/v1/index/sync:
+    post:
+      tags: [内部-索引同步]
+      operationId: internalSyncIndex
+      summary: 同步单条或批量索引
+      description: |
+        由 Outbox 派发器（`data-service`）调用，检索服务据 `achievementId + version`
+        幂等更新索引；旧版本不覆盖新版本。批量模式内部使用 Bulk（500～1000 条）。
+        先持久化待同步意图再调用，失败进入重试队列，超过阈值进入死信并告警。
+      parameters:
+        - name: X-Service-Id
+          in: header
+          required: true
+          schema:
+            type: string
+            example: data-service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items:
+                    type: object
+                    required: [achievementId, version, action]
+                    properties:
+                      achievementId:
+                        type: string
+                      version:
+                        type: integer
+                        minimum: 1
+                      action:
+                        type: string
+                        enum: [UPSERT, DELETE]
+                      eventId:
+                        type: string
+                        description: 来源事件 ID，用于幂等去重。
+      responses:
+        '202':
+          description: 同步请求已接收。
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/ApiEnvelope'
+                  - type: object
+                    required: [data]
+                    properties:
+                      data:
+                        type: object
+                        required: [acceptedCount, skippedCount]
+                        properties:
+                          acceptedCount:
+                            type: integer
+                            minimum: 0
+                          skippedCount:
+                            type: integer
+                            minimum: 0
+                            description: 因版本过旧被跳过的条数。
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+components:
+  securitySchemes:
+    serviceAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: service-token
+      description: |
+        服务身份令牌（由 CodeArts/CCE 密钥管理下发）或 mTLS 客户端证书。
+        与面向用户的 `bearerAuth`（JWT）严格区分，浏览器令牌不得用于 `/internal/v1`。
+
+  responses:
+    BadRequest:
+      description: 参数或业务输入错误（40001 / 40002）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: 服务身份缺失或无效（40101）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: 服务身份无权调用该接口或触发申诉审核员限制（40301）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: 资源不存在（40401）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Conflict:
+      description: 状态冲突（40901）、版本不一致（40902）或幂等载荷冲突（40903）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    ServiceUnavailable:
+      description: 依赖或执行器不可用（50301 / 50302）。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    LocalDateTime:
+      type: string
+      description: 本地时间 `YYYY-MM-DD HH:mm:ss`，时区 `Asia/Shanghai`。
+      pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+      example: '2026-11-24 10:00:00'
+    ApiEnvelope:
+      type: object
+      required: [code, msg, traceId]
+      properties:
+        code:
+          type: integer
+          format: int32
+          example: 0
+        msg:
+          type: string
+          example: success
+        data:
+          nullable: true
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldError'
+        traceId:
+          type: string
+    ErrorEnvelope:
+      allOf:
+        - $ref: '#/components/schemas/ApiEnvelope'
+        - type: object
+          required: [code, msg, data, traceId]
+          properties:
+            data:
+              nullable: true
+              enum: [null]
+    FieldError:
+      type: object
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+        reason:
+          type: string
+    AuthorRef:
+      type: object
+      properties:
+        scholarId:
+          type: string
+          nullable: true
+        name:
+          type: string
+        authorOrder:
+          type: integer
+        contributorRole:
+          type: string
+          enum: [AUTHOR, INVENTOR, PROJECT_LEADER, PROJECT_MEMBER, AWARD_RECIPIENT]
+        correspondingAuthor:
+          type: boolean
+    InstitutionRef:
+      type: object
+      properties:
+        institutionId:
+          type: string
+        name:
+          type: string
+    FieldRef:
+      type: object
+      properties:
+        fieldId:
+          type: string
+        name:
+          type: string
+    AchievementSummary:
+      type: object
+      required: [achievementId, type, title, updatedAt]
+      properties:
+        achievementId:
+          type: string
+        type:
+          type: string
+          enum: [PAPER, PATENT, PROJECT, AWARD]
+        title:
+          type: string
+        year:
+          type: integer
+          nullable: true
+        citationCount:
+          type: integer
+          nullable: true
+        authors:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuthorRef'
+        institutions:
+          type: array
+          items:
+            $ref: '#/components/schemas/InstitutionRef'
+        fields:
+          type: array
+          items:
+            $ref: '#/components/schemas/FieldRef'
+        source:
+          type: object
+          properties:
+            name:
+              type: string
+            recordUrl:
+              type: string
+              nullable: true
+        updatedAt:
+          $ref: '#/components/schemas/LocalDateTime'

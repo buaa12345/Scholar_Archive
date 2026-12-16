@@ -1,0 +1,28 @@
+package asap;
+
+import java.nio.file.*;
+import java.io.IOException;
+
+public interface ObjectsStore extends AutoCloseable {
+    void put(String key,byte[] content,String media);
+    byte[] get(String key);
+    @Override default void close(){}
+    static ObjectsStore local(Settings s){
+        if(!s.blobMode().equals("file"))throw new IllegalArgumentException("OBS requires the Spring Boot artifact");
+        return new Local(s.data().resolve("objects"));
+    }
+    static void validate(String key){
+        if(key==null||!key.matches("[a-zA-Z0-9][a-zA-Z0-9_/-]{0,179}")||key.contains("//")||key.endsWith("/"))
+            throw ApiError.field("key","Invalid object key.");
+    }
+    record Local(Path dir) implements ObjectsStore {
+        @Override public void put(String key,byte[] content,String media){
+            validate(key);Path p=dir.resolve(key);
+            try{Files.createDirectories(p.getParent());Files.write(p,content);}catch(IOException e){throw ApiError.unavailable();}
+        }
+        @Override public byte[] get(String key){
+            validate(key);try{return Files.readAllBytes(dir.resolve(key));}
+            catch(NoSuchFileException e){throw ApiError.missing();}catch(IOException e){throw ApiError.unavailable();}
+        }
+    }
+}

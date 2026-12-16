@@ -1,0 +1,181 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asap-online
+  namespace: scholar-archive
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: asap-online}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: asap-online, app.kubernetes.io/part-of: scholar-archive}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: swr-pull}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: java
+          image: swr.example.invalid/project/asap-online:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+          envFrom:
+            - configMapRef: {name: asap-settings}
+            - secretRef: {name: asap-online-auth}
+            - secretRef: {name: asap-mail-and-bootstrap, optional: true}
+          env:
+            - {name: ASAP_JWT_PRIVATE_FILE, value: "/run/asap/private/private.pem"}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: "100m", memory: "224Mi"}
+            limits: {cpu: "1000m", memory: "512Mi"}
+          startupProbe: {httpGet: {path: /healthz, port: http}, failureThreshold: 24, periodSeconds: 5}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          volumeMounts:
+            - {name: jwt-public, mountPath: /run/asap/public, readOnly: true}
+            - {name: jwt-private, mountPath: /run/asap/private, readOnly: true}
+      volumes:
+        - name: jwt-public
+          secret: {secretName: asap-jwt-public}
+        - name: jwt-private
+          secret: {secretName: asap-jwt-private}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asap-online
+  namespace: scholar-archive
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: asap-online}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asap-search
+  namespace: scholar-archive
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: asap-search}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: asap-search, app.kubernetes.io/part-of: scholar-archive}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: swr-pull}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: java
+          image: swr.example.invalid/project/asap-search:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+          envFrom:
+            - configMapRef: {name: asap-settings}
+            - secretRef: {name: asap-search-auth}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: "100m", memory: "224Mi"}
+            limits: {cpu: "1000m", memory: "512Mi"}
+          startupProbe: {httpGet: {path: /healthz, port: http}, failureThreshold: 24, periodSeconds: 5}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          volumeMounts:
+            - {name: jwt-public, mountPath: /run/asap/public, readOnly: true}
+      volumes:
+        - name: jwt-public
+          secret: {secretName: asap-jwt-public}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asap-search
+  namespace: scholar-archive
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: asap-search}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asap-crawl-control
+  namespace: scholar-archive
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: asap-crawl-control}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: asap-crawl-control, app.kubernetes.io/part-of: scholar-archive}
+    spec:
+      serviceAccountName: asap-crawl-control
+      automountServiceAccountToken: true
+      imagePullSecrets: [{name: swr-pull}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: java
+          image: swr.example.invalid/project/asap-crawl-control:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+          envFrom:
+            - configMapRef: {name: asap-settings}
+            - secretRef: {name: asap-crawl-auth}
+          env:
+            - {name: ASAP_RUNNER, value: "cce"}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: "100m", memory: "224Mi"}
+            limits: {cpu: "1000m", memory: "512Mi"}
+          startupProbe: {httpGet: {path: /healthz, port: http}, failureThreshold: 24, periodSeconds: 5}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          volumeMounts:
+            - {name: jwt-public, mountPath: /run/asap/public, readOnly: true}
+      volumes:
+        - name: jwt-public
+          secret: {secretName: asap-jwt-public}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asap-crawl-control
+  namespace: scholar-archive
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: asap-crawl-control}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asap-data-outbox
+  namespace: scholar-archive
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: asap-data-outbox}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: asap-data-outbox, app.kubernetes.io/part-of: scholar-archive}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: swr-pull}]
+      securityContext: {runAsNonRoot: true, runAsUser: 10001, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: java
+          image: swr.example.invalid/project/asap-data-executor:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+          envFrom:
+            - configMapRef: {name: asap-settings}
+            - secretRef: {name: asap-data-access}
+          env:
+            - {name: ASAP_JOB_ID, value: "outbox"}
+            - {name: ASAP_CSS_INITIALIZE, value: "true"}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          resources:
+            requests: {cpu: "100m", memory: "224Mi"}
+            limits: {cpu: "1000m", memory: "512Mi"}
+          startupProbe: {httpGet: {path: /healthz, port: http}, failureThreshold: 24, periodSeconds: 5}
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          volumeMounts:
+            - {name: jwt-public, mountPath: /run/asap/public, readOnly: true}
+      volumes:
+        - name: jwt-public
+          secret: {secretName: asap-jwt-public}

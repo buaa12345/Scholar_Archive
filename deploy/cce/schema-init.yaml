@@ -1,0 +1,27 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: asap-schema-init
+  namespace: scholar-archive
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: swr-pull}]
+      containers:
+        - name: migration
+          image: swr.example.invalid/project/asap-data-executor:1.0.0
+          envFrom:
+            - configMapRef: {name: asap-settings}
+            - secretRef: {name: asap-schema-auth}
+          env:
+            - {name: ASAP_DB_MIGRATE, value: "true"}
+            - {name: ASAP_MIGRATE_ONLY, value: "true"}
+          securityContext: {runAsNonRoot: true, runAsUser: 10001, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: jwt-public, mountPath: /run/asap/public, readOnly: true}]
+      volumes:
+        - name: jwt-public
+          secret: {secretName: asap-jwt-public}

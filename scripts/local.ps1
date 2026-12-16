@@ -1,0 +1,64 @@
+param([switch]$Test,[switch]$NoBuild,[switch]$UseMySql,[switch]$BackendOnly)
+$ErrorActionPreference='Stop'
+Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+if(!$NoBuild){ & (Join-Path $PSScriptRoot 'build-offline.ps1') }
+$runtime=(Join-Path $PWD.Path '.runtime')
+$cp=[IO.File]::ReadAllText((Join-Path $runtime 'classpath.txt')).Trim()
+if($UseMySql){
+  if([string]::IsNullOrWhiteSpace($env:ASAP_DB_URL)){throw 'Set the explicitly authorized local MySQL URL and test credentials first.'}
+  $jdbc=Get-ChildItem -Path "$HOME/.m2/repository/mysql/mysql-connector-java/*/*.jar","$HOME/.m2/repository/com/mysql/mysql-connector-j/*/*.jar" -File -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+  if(!$jdbc){throw 'No cached MySQL connector.'}
+  $cp+=';'+$jdbc.FullName
+}else{Remove-Item Env:ASAP_DB_URL -ErrorAction SilentlyContinue}
+$env:ASAP_MODE='local'; $env:ASAP_SEED='true'; $env:ASAP_BIND='127.0.0.1'
+$env:ASAP_DB_MIGRATE='true'; $env:ASAP_ENABLE_LIVE_SOURCES='false'; $env:ASAP_ORIGIN='http://127.0.0.1:4320'
+$env:ASAP_BLOB_MODE='file'; Remove-Item Env:ASAP_CSS_URL -ErrorAction SilentlyContinue
+$env:ASAP_CONTRACT=Join-Path $PWD.Path 'contract/openapi.json'
+$env:ASAP_DATA_DIR=if($Test){Join-Path $runtime ('test-'+[Guid]::NewGuid().ToString('n'))}else{Join-Path $runtime 'local-java-db'}
+$vueOutput=Join-Path $PWD.Path 'web/dist'
+$usingVue=Test-Path -LiteralPath (Join-Path $vueOutput 'index.html')
+$env:ASAP_SITE_DIR=if($usingVue){$vueOutput}else{(Resolve-Path -LiteralPath 'web/public').Path}
+[IO.Directory]::CreateDirectory($env:ASAP_DATA_DIR)|Out-Null
+$roles=[ordered]@{online=4331;search=4332;'crawl-control'=4333;'crawl-executor'=4334;'data-executor'=4335;gateway=4320}
+if($BackendOnly){if($Test){throw 'The smoke test needs the Java gateway.'};$roles.Remove('gateway')}
+$java=(Get-Command java.exe -ErrorAction Stop).Source
+$children=@()
+try{
+  foreach($pair in $roles.GetEnumerator()){
+    $env:ASAP_PORT=[string]$pair.Value
+    $stdout=Join-Path $env:ASAP_DATA_DIR ($pair.Key+'.log')
+    $stderr=Join-Path $env:ASAP_DATA_DIR ($pair.Key+'.err')
+    $p=Start-Process -FilePath $java -ArgumentList @('-Xms24m','-Xmx192m','-cp',('"'+$cp+'"'),'asap.PortableMain',$pair.Key) -WorkingDirectory $PWD.Path -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    $children+=$p
+    $expected=$pair.Key.Replace('-','_').ToUpperInvariant()
+    $ready=$false
+    for($try=0;$try -lt 50;$try++){
+      if($p.HasExited){Get-Content -LiteralPath $stderr -ErrorAction SilentlyContinue;throw "$($pair.Key) exited. See $stderr"}
+      try{
+        $readyReply=Invoke-RestMethod -Uri "http://127.0.0.1:$($pair.Value)/healthz" -TimeoutSec 1
+        if($readyReply.role -eq $expected -and $readyReply.runtime -eq 'JAVA17'){$ready=$true; break}
+      }catch{}
+      Start-Sleep -Milliseconds 160
+    }
+    if(!$ready){throw "$($pair.Key) did not become ready"}
+    Write-Output "$($pair.Key) ready on $($pair.Value) (Java PID $($p.Id))."
+  }
+  if($Test){
+    & node scripts/smoke.mjs
+    if($LASTEXITCODE -ne 0){throw 'Plan C smoke tests failed.'}
+  }else{
+    if($BackendOnly){Write-Output 'Java services ready for the Node/Vite development server on 4320.'}
+    else {
+      Write-Output ('View http://127.0.0.1:4320/ ; data: '+$env:ASAP_DATA_DIR)
+      if(!$usingVue){Write-Output 'Vue dist is not built. The Java gateway is serving the bundled English UI.'}
+    }
+    Write-Output 'Press Ctrl+C in this session to stop the owned Java processes.'
+    while($true){
+      Start-Sleep -Seconds 3
+      if($children|Where-Object {$_.HasExited}){throw 'One of the Java processes exited. See the service logs.'}
+    }
+  }
+}finally{
+  foreach($p in $children){if(!$p.HasExited){try{$p.Kill();$p.WaitForExit(5000)|Out-Null}catch{}}}
+}

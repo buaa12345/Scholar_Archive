@@ -1,0 +1,14 @@
+.runtime/
+.tools/
+.migration-backup/
+.cutover-*/
+target/
+**/target/
+web/node_modules/
+web/dist/
+.env
+*.log
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+__pycache__/

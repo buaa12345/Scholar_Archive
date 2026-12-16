@@ -1,0 +1,15 @@
+.demo-data/
+.git/
+.runtime/
+.migration-backup/
+.cutover-*/
+**/node_modules/
+**/target/
+**/.runtime/
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.sqlite*
+**/__pycache__/
+web/dist/

@@ -1,0 +1,58 @@
+param([string]$MysqlBin='D:/MySQL/MySQL Server 8.0/bin',[string]$Scratch,[ValidateRange(1024,65535)][int]$Port=4337)
+$ErrorActionPreference='Stop'
+Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+$mysql=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysql.exe')).Path
+$mysqld=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysqld.exe')).Path
+$base=(Split-Path (Split-Path $mysqld -Parent) -Parent)
+if(!$Scratch){$Scratch=Join-Path $PWD.Path '.runtime'}
+$runtime=Join-Path $Scratch ('mysql-test-'+[Guid]::NewGuid().ToString('n'))
+[IO.Directory]::CreateDirectory($runtime)|Out-Null
+$dir=Join-Path $runtime 'data'; $init=Join-Path $runtime 'bootstrap.sql'
+$dbpass=[Guid]::NewGuid().ToString('n')+[Guid]::NewGuid().ToString('n')
+$rootpass=[Guid]::NewGuid().ToString('n')+[Guid]::NewGuid().ToString('n')
+$env:MYSQL_PWD=$dbpass
+[IO.File]::WriteAllText($init,@"
+ALTER USER 'root'@'localhost' IDENTIFIED BY '$rootpass';
+CREATE DATABASE asap_test CHARACTER SET utf8mb4;
+CREATE USER 'asap_demo'@'127.0.0.1' IDENTIFIED BY '$dbpass';
+GRANT ALL ON asap_test.* TO 'asap_demo'@'127.0.0.1';
+GRANT SHUTDOWN ON *.* TO 'asap_demo'@'127.0.0.1';
+"@)
+$p=$null
+$ready=$false
+$clientArgs=@('--no-defaults','--protocol=TCP','--host=127.0.0.1',"--port=$Port",'--user=asap_demo',
+    '--database=asap_test','--default-character-set=utf8mb4','--batch','--skip-column-names')
+try{
+    & $mysqld --no-defaults --initialize-insecure "--basedir=$base" "--datadir=$dir" "--log-error=$runtime/init.log"
+    if($LASTEXITCODE -ne 0){Get-Content -LiteralPath (Join-Path $runtime 'init.log') -ErrorAction SilentlyContinue;throw 'Isolated MySQL initialization failed.'}
+    $opts=@('--no-defaults','--console','--bind-address=127.0.0.1',"--port=$Port",'--mysqlx=OFF','--skip-name-resolve',
+        ('"--basedir='+$base+'"'),('"--datadir='+$dir+'"'),('"--init-file='+$init+'"'))
+    $console=Join-Path $runtime 'mysqld.err'
+    $p=Start-Process -FilePath $mysqld -ArgumentList $opts -WorkingDirectory $runtime -WindowStyle Hidden -RedirectStandardError $console -RedirectStandardOutput (Join-Path $runtime 'mysqld.out') -PassThru
+    for($i=0;$i -lt 100;$i++){
+        if($p.HasExited){
+            Get-Content -LiteralPath $console -ErrorAction SilentlyContinue | ForEach-Object {$_.Replace($dbpass,'***').Replace($rootpass,'***')}
+            throw 'Isolated MySQL server exited.'
+        }
+        $value=& $mysql @clientArgs --execute='SELECT VERSION()' 2>$null
+        if($LASTEXITCODE -eq 0){Write-Output ('Isolated MySQL server: '+$value);$ready=$true;break}
+        Start-Sleep -Milliseconds 250
+    }
+    if(!$ready){throw 'MySQL did not become ready.'}
+    Get-ChildItem -LiteralPath 'spring-runtime/src/main/resources/db/migration' -File -Filter 'V*.sql' |
+      Sort-Object Name | ForEach-Object {
+        Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | & $mysql @clientArgs
+        if($LASTEXITCODE -ne 0){throw "SQL migration $($_.Name) failed."}
+      }
+    $source=& $mysql @clientArgs --execute="SELECT JSON_EXTRACT(payload, '$.enabled') FROM asap_document WHERE bucket='sources' AND id='DS-TEMPLATE'"
+    if($LASTEXITCODE -ne 0 -or $source -cne 'true'){throw 'Manual import registry migration failed.'}
+    Write-Output 'PASS native MySQL schema and manual-source migration SQL (not Flyway execution).'
+    $env:ASAP_DB_URL="jdbc:mysql://127.0.0.1:${Port}/asap_test?sslMode=DISABLED&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
+    $env:ASAP_DB_USER='asap_demo';$env:ASAP_DB_PASSWORD=$dbpass
+    & (Join-Path $PSScriptRoot 'local.ps1') -Test -UseMySql
+}finally{
+    if($ready){try{& $mysql @clientArgs --execute='SHUTDOWN' 2>$null | Out-Null; if($p){$p.WaitForExit(4500)|Out-Null}}catch{}}
+    if($p -and !$p.HasExited){try{$p.Kill($true);$p.WaitForExit(5000)|Out-Null}catch{}}
+    if(Test-Path -LiteralPath $init){Remove-Item -LiteralPath $init -Force}
+    Remove-Item Env:MYSQL_PWD,Env:ASAP_DB_PASSWORD -ErrorAction SilentlyContinue
+}

@@ -1,0 +1,34 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: scholar-archive
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: asap-crawl-control
+  namespace: scholar-archive
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: create-executor-jobs
+  namespace: scholar-archive
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: asap-crawl-control
+  namespace: scholar-archive
+subjects:
+  - kind: ServiceAccount
+    name: asap-crawl-control
+    namespace: scholar-archive
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: create-executor-jobs

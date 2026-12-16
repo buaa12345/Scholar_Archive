@@ -1,0 +1,81 @@
+package asap.spring;
+
+import asap.*;
+import java.util.Map;
+import java.util.concurrent.*;
+import org.flywaydb.core.Flyway;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.*;
+import org.springframework.boot.autoconfigure.*;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.annotation.*;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import java.nio.charset.StandardCharsets;
+
+@SpringBootConfiguration
+@EnableAutoConfiguration
+@Import(RestApi.class)
+public class AsapApplication {
+    public static void launch(Settings.Role role,String[] args)throws InterruptedException{
+        Settings settings=Settings.env(role);
+        boolean worker=role==Settings.Role.CRAWL_EXECUTOR||role==Settings.Role.DATA_EXECUTOR;
+        if(settings.migrate()&&!settings.jdbc().isBlank()){
+            Flyway.configure().dataSource(settings.jdbc(),settings.dbUser(),settings.dbPassword()).locations("classpath:db/migration").load().migrate();
+        }
+        if("true".equalsIgnoreCase(System.getenv("ASAP_MIGRATE_ONLY"))){
+            if(!settings.migrate()||settings.jdbc().isBlank())throw new IllegalArgumentException("Schema init requires RDS/MySQL migration mode.");
+            return;
+        }
+        try(var context=new SpringApplicationBuilder(AsapApplication.class).web(worker&&settings.once()?WebApplicationType.NONE:WebApplicationType.SERVLET)
+            .initializers(c->c.getBeanFactory().registerSingleton("asapSettings",settings))
+            .properties(Map.of("server.address",settings.bind(),"server.port",Integer.toString(settings.port()),"spring.servlet.multipart.enabled","false",
+                "server.error.include-stacktrace","never","management.endpoints.web.exposure.include","health")).run(args)){
+            Api api=context.getBean(Api.class);
+            if(worker&&settings.once()){
+                long deadline=System.currentTimeMillis()+180_000;
+                if(settings.jobId().isBlank())throw new IllegalArgumentException("A one-shot worker requires ASAP_JOB_ID");
+                if(settings.jobId().equals("outbox")){api.worker.data();return;}
+                while(System.currentTimeMillis()<deadline){
+                    if(api.worker.done())return;
+                    if(role==Settings.Role.CRAWL_EXECUTOR)api.worker.crawl();else api.worker.data();
+                    Thread.sleep(400);
+                }
+                throw new IllegalStateException("Worker did not finish before its lease window");
+            }
+            ScheduledExecutorService poll=Executors.newSingleThreadScheduledExecutor();
+            try{
+                if(worker)poll.scheduleWithFixedDelay(()->{
+                    try{if(role==Settings.Role.CRAWL_EXECUTOR)api.worker.crawl();else api.worker.data();}
+                    catch(RuntimeException e){System.err.println("Worker iteration failed: "+e.getClass().getSimpleName());}
+                },100,500,TimeUnit.MILLISECONDS);
+                if(role==Settings.Role.CRAWL_CONTROL&&"cce".equals(System.getenv("ASAP_RUNNER"))){
+                    CceJobs jobs=new CceJobs(api);
+                    poll.scheduleWithFixedDelay(jobs::tick,200,2000,TimeUnit.MILLISECONDS);
+                }
+                new CountDownLatch(1).await();
+            }finally{poll.shutdownNow();}
+        }
+    }
+
+    @Bean Api mainApi(Settings settings,ObjectProvider<JavaMailSender> mailProvider){
+        var encoder=new BCryptPasswordEncoder(12);
+        Auth.Passwords passwords=new Auth.Passwords(){
+            public String hash(String raw){return "bcrypt-sha256$"+encoder.encode(Json.sha(raw));}
+            public boolean verifies(String raw,String encoded){return encoded!=null&&encoded.startsWith("bcrypt-sha256$")?
+                encoder.matches(Json.sha(raw),encoded.substring("bcrypt-sha256$".length())):Auth.PORTABLE.verifies(raw,encoded);}
+        };
+        JavaMailSender sender=mailProvider.getIfAvailable();
+        Evidence.Mail mail=sender==null?null:(id,to,code)->{
+            String from=System.getenv("ASAP_MAIL_FROM");
+            if(from==null||from.isBlank())throw ApiError.unavailable();
+            var message=new SimpleMailMessage();message.setFrom(from);message.setTo(to);message.setSubject("Scholar Archive verification");
+            message.setText("Your Scholar Archive verification code is "+code+". It expires in 10 minutes.");
+            try{sender.send(message);}catch(org.springframework.mail.MailException e){throw ApiError.unavailable();}
+        };
+        ObjectsStore objects=settings.blobMode().equals("obs")&&settings.role()!=Settings.Role.SEARCH?
+            new ObsObjects(settings):new ObjectsStore.Local(settings.data().resolve("objects"));
+        return new Api(settings,objects,passwords,mail);
+    }
+}

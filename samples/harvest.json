@@ -1,0 +1,31 @@
+{
+  "records": [
+    {
+      "sourceIdentifier": "course-patent-2024",
+      "updatedAt": "2026-11-24 10:01:00",
+      "type": "PATENT",
+      "title": "Provenance Checkpoints for Scholarly Records",
+      "authors": [{"scholarId":"S-bf812486-f4b0-42f3-a900-a5282910b1ca","name":"Lin Wei（林薇）","contributorRole":"INVENTOR"}],
+      "institutions": ["I001"], "fields": ["F0812"],
+      "patent": {"patentNumber":"DEMO-PAT-002","applicationDate":"2024-06-08","status":"课程模拟"}
+    },
+    {
+      "sourceIdentifier": "course-project-2024",
+      "updatedAt": "2026-11-24 10:02:00",
+      "type": "PROJECT",
+      "title": "Tracing Data Quality in Research Catalogs",
+      "authors": [{"scholarId":"S-ec980ff6-d248-41d4-9b37-46643468d12b","name":"Chen Ming（陈明）","contributorRole":"PROJECT_LEADER"}],
+      "institutions": ["I002"], "fields": ["F0812"],
+      "project": {"projectNumber":"DEMO-PRJ-002","startDate":"2024-09-01","fundingSource":"课程模拟"}
+    },
+    {
+      "sourceIdentifier": "course-award-quarantine",
+      "updatedAt": "2026-11-24 10:03:00",
+      "type": "AWARD",
+      "title": "",
+      "authors": [{"scholarId":"S-0f32453b-ae05-45a5-8a47-7fd607eb98e1","name":"Hu Ning（胡宁）","contributorRole":"AWARD_RECIPIENT"}],
+      "institutions": ["I001"], "fields": ["F0830"],
+      "award": {"awardName":"Exemplar Data Stewardship Award","awardDate":"2025-05-09","awardLevel":"课程模拟"}
+    }
+  ]
+}

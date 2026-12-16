@@ -1,0 +1,93 @@
+name: scholar-archive-plan-c
+x-app-env: &app-env
+  ASAP_MODE: local
+  ASAP_SEED: "true"
+  ASAP_DB_MIGRATE: "true"
+  ASAP_DB_URL: jdbc:mysql://mysql:3306/asap?useUnicode=true&characterEncoding=UTF-8&sslMode=DISABLED&allowPublicKeyRetrieval=true
+  ASAP_DB_USER: asap
+  ASAP_DB_PASSWORD: ${ASAP_LOCAL_DB_PASSWORD:-dev-local-asap-not-for-cloud}
+  ASAP_CSS_URL: http://elastic:9200
+  ASAP_CSS_INDEX: asap-achievements-v1
+  ASAP_DATA_DIR: /var/lib/asap
+  ASAP_ORIGIN: http://127.0.0.1:4320
+  ASAP_ENABLE_LIVE_SOURCES: "false"
+  ASAP_BLOB_MODE: file
+x-backend: &backend
+  restart: unless-stopped
+  environment: *app-env
+  volumes:
+    - objects:/var/lib/asap
+  depends_on:
+    mysql: {condition: service_healthy}
+    elastic: {condition: service_healthy}
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${ASAP_LOCAL_ROOT_PASSWORD:-dev-local-root-not-for-cloud}
+      MYSQL_DATABASE: asap
+      MYSQL_USER: asap
+      MYSQL_PASSWORD: ${ASAP_LOCAL_DB_PASSWORD:-dev-local-asap-not-for-cloud}
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping --silent -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - mysql-data:/var/lib/mysql
+  elastic:
+    image: docker.elastic.co/elasticsearch/elasticsearch:7.17.24
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9200/_cluster/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+  asap-online:
+    <<: *backend
+    build:
+      context: ..
+      dockerfile: deploy/Backend.Dockerfile
+      args: {MODULE: online}
+  asap-search:
+    <<: *backend
+    build:
+      context: ..
+      dockerfile: deploy/Backend.Dockerfile
+      args: {MODULE: search-service}
+  asap-crawl-control:
+    <<: *backend
+    build:
+      context: ..
+      dockerfile: deploy/Backend.Dockerfile
+      args: {MODULE: crawl-control}
+  asap-crawl-executor:
+    <<: *backend
+    build:
+      context: ..
+      dockerfile: deploy/Backend.Dockerfile
+      args: {MODULE: crawl-executor}
+  asap-data-executor:
+    <<: *backend
+    environment:
+      <<: *app-env
+      ASAP_CSS_INITIALIZE: "true"
+    build:
+      context: ..
+      dockerfile: deploy/Backend.Dockerfile
+      args: {MODULE: data-executor}
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/Web.Dockerfile
+    depends_on: [asap-online, asap-search, asap-crawl-control]
+    ports: ["127.0.0.1:4320:8080"]
+volumes:
+  mysql-data:
+  es-data:
+  objects:

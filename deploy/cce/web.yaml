@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: asap-web
+  namespace: scholar-archive
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: asap-web}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: asap-web, app.kubernetes.io/part-of: scholar-archive}
+    spec:
+      automountServiceAccountToken: false
+      imagePullSecrets: [{name: swr-pull}]
+      containers:
+        - name: web
+          image: swr.example.invalid/project/asap-web:1.0.0
+          ports: [{name: http, containerPort: 8080}]
+          readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
+          resources:
+            requests: {cpu: "50m", memory: "48Mi"}
+            limits: {cpu: "300m", memory: "128Mi"}
+          securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, runAsNonRoot: true}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: asap-web
+  namespace: scholar-archive
+spec:
+  type: ClusterIP
+  selector: {app.kubernetes.io/name: asap-web}
+  ports: [{name: http, port: 8080, targetPort: http}]
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: scholar-archive
+  namespace: scholar-archive
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [scholar.example.invalid]
+      secretName: asap-public-tls
+  rules:
+    - host: scholar.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: asap-web, port: {number: 8080}}}

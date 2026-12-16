@@ -1,0 +1,22 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: asap-settings
+  namespace: scholar-archive
+data:
+  ASAP_MODE: cloud
+  ASAP_DB_MIGRATE: "false"
+  ASAP_SEED: "false"
+  ASAP_PORT: "8080"
+  ASAP_BIND: "0.0.0.0"
+  ASAP_DB_URL: "jdbc:mysql://rds.example.invalid:3306/asap?sslMode=VERIFY_IDENTITY&serverTimezone=Asia/Shanghai"
+  ASAP_CSS_URL: "https://css.example.invalid:9200"
+  ASAP_CSS_INDEX: "asap-achievements-v1"
+  ASAP_BLOB_MODE: "obs"
+  ASAP_OBS_ENDPOINT: "https://obs.example.invalid"
+  ASAP_OBS_BUCKET: "replace-with-private-obs-bucket"
+  ASAP_ORIGIN: "https://scholar.example.invalid"
+  ASAP_JWT_PUBLIC_FILE: "/run/asap/public/public.pem"
+  ASAP_ENABLE_LIVE_SOURCES: "false"
+  ASAP_CRAWL_WORKER_IMAGE: "swr.example.invalid/project/asap-crawl-executor:1.0.0"
+  ASAP_DATA_WORKER_IMAGE: "swr.example.invalid/project/asap-data-executor:1.0.0"

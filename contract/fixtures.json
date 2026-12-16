@@ -1,0 +1,483 @@
+{
+  "scholars": [
+    {
+      "title": "Associate Professor",
+      "institutionIds": [
+        "I001",
+        "I002"
+      ],
+      "fieldIds": [
+        "F0812"
+      ],
+      "verificationEmails": [
+        "lin@university.example"
+      ],
+      "updatedAt": "2026-12-08 15:25:08",
+      "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+      "name": "Lin Wei（林薇）",
+      "orcid": "https://orcid.org/0000-0002-1825-0097",
+      "orcidPublic": true
+    },
+    {
+      "title": "Research Fellow",
+      "institutionIds": [
+        "I002"
+      ],
+      "fieldIds": [
+        "F0812",
+        "F0830"
+      ],
+      "verificationEmails": [
+        "chen@university.example"
+      ],
+      "updatedAt": "2026-12-08 15:25:08",
+      "scholarId": "S-ec980ff6-d248-41d4-9b37-46643468d12b",
+      "name": "Chen Ming（陈明）",
+      "orcid": null,
+      "orcidPublic": false
+    },
+    {
+      "title": null,
+      "institutionIds": [
+        "I001"
+      ],
+      "fieldIds": [
+        "F0830"
+      ],
+      "verificationEmails": [
+        "hu@university.example"
+      ],
+      "updatedAt": "2026-12-08 15:25:08",
+      "scholarId": "S-0f32453b-ae05-45a5-8a47-7fd607eb98e1",
+      "name": "Hu Ning（胡宁）",
+      "orcid": null,
+      "orcidPublic": false
+    },
+    {
+      "title": "Research Fellow",
+      "institutionIds": [
+        "I002"
+      ],
+      "fieldIds": [
+        "F0830"
+      ],
+      "verificationEmails": [
+        "qiao@university.example"
+      ],
+      "updatedAt": "2026-12-08 15:25:08",
+      "scholarId": "S-d9d88d97-4f76-448f-a418-10e77685f1de",
+      "name": "Lin Qiao（林乔）",
+      "orcid": null,
+      "orcidPublic": false
+    }
+  ],
+  "institutions": [
+    {
+      "institutionId": "I001",
+      "name": "示例大学",
+      "parentInstitutionId": null
+    },
+    {
+      "institutionId": "I002",
+      "name": "开放研究院",
+      "parentInstitutionId": null
+    }
+  ],
+  "fields": [
+    {
+      "fieldId": "F08",
+      "name": "工程与信息科学",
+      "parentId": null,
+      "classificationCode": "08"
+    },
+    {
+      "fieldId": "F0812",
+      "name": "计算机科学与技术",
+      "parentId": "F08",
+      "classificationCode": "0812"
+    },
+    {
+      "fieldId": "F0830",
+      "name": "环境科学与工程",
+      "parentId": "F08",
+      "classificationCode": "0830"
+    },
+    {
+      "fieldId": "F-OTHER",
+      "name": "其他",
+      "parentId": null,
+      "classificationCode": null
+    }
+  ],
+  "portals": [
+    {
+      "portalId": "P-913a881f-e81b-44e3-9805-b34b73f37d0f",
+      "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+      "accountId": null,
+      "bindingStatus": "UNCLAIMED",
+      "updatedAt": "2026-12-08 15:25:08"
+    },
+    {
+      "portalId": "P-4bc119a5-52fa-4230-b97c-924e085936d0",
+      "scholarId": "S-ec980ff6-d248-41d4-9b37-46643468d12b",
+      "accountId": null,
+      "bindingStatus": "UNCLAIMED",
+      "updatedAt": "2026-12-08 15:25:08"
+    }
+  ],
+  "sources": [
+    {
+      "sourceId": "DS-OPENALEX",
+      "name": "OpenAlex · 官方公开 API",
+      "accessMode": "API",
+      "supportedTypes": [
+        "PAPER"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "OpenAlex 元数据：CC0；只读取一页公开论文题录，不请求全文或外部个人数据。",
+      "adapter": "openalex"
+    },
+    {
+      "sourceId": "DS-DBLP",
+      "name": "DBLP · 官方公开 API",
+      "accessMode": "API",
+      "supportedTypes": [
+        "PAPER"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "DBLP bibliographic metadata: CC0 1.0；只查询题录，不下载全文或个人资料。",
+      "adapter": "dblp"
+    },
+    {
+      "sourceId": "DS-TEMPLATE",
+      "name": "授权 / 课程模板（JSON）",
+      "accessMode": "MANUAL_TEMPLATE",
+      "supportedTypes": [
+        "PAPER",
+        "PATENT",
+        "PROJECT",
+        "AWARD"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "仅导入公开、授权或课程模拟的元数据；由管理员确认。",
+      "adapter": "template"
+    }
+  ],
+  "achievements": [
+    {
+      "title": "Knowledge Graphs for Academic Discovery",
+      "abstractText": "A course example of how knowledge graphs connect publications, research fields and institutional affiliations.",
+      "year": 2024,
+      "source": {
+        "name": "课程模拟数据",
+        "recordUrl": null,
+        "collectedAt": "2026-12-08 15:25:08"
+      },
+      "updatedAt": "2026-12-08 15:25:08",
+      "achievementId": "A-KG-01",
+      "version": 1,
+      "type": "PAPER",
+      "authors": [
+        {
+          "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+          "name": "Lin Wei（林薇）",
+          "contributorRole": "AUTHOR",
+          "authorOrder": 1,
+          "correspondingAuthor": false
+        },
+        {
+          "scholarId": "S-ec980ff6-d248-41d4-9b37-46643468d12b",
+          "name": "Chen Ming（陈明）",
+          "contributorRole": "AUTHOR",
+          "authorOrder": 2,
+          "correspondingAuthor": false
+        }
+      ],
+      "institutions": [
+        {
+          "institutionId": "I001",
+          "name": "示例大学"
+        },
+        {
+          "institutionId": "I002",
+          "name": "开放研究院"
+        }
+      ],
+      "fields": [
+        {
+          "fieldId": "F0812",
+          "name": "计算机科学与技术"
+        }
+      ],
+      "paper": {
+        "doi": null,
+        "journalOrConference": "Journal of Open Research Methods",
+        "keywords": [
+          "knowledge graphs",
+          "research discovery"
+        ],
+        "citationCount": 12,
+        "volume": "10",
+        "issue": "2",
+        "pages": "1–12",
+        "publicationYear": 2024
+      },
+      "visibility": "PUBLIC"
+    },
+    {
+      "title": "Linking Knowledge Graphs Across Research Repositories",
+      "abstractText": "A small example of cross-repository alignment with explicit provenance.",
+      "year": 2022,
+      "source": {
+        "name": "课程模拟数据",
+        "recordUrl": null,
+        "collectedAt": "2026-12-08 15:25:08"
+      },
+      "updatedAt": "2026-12-08 15:25:08",
+      "achievementId": "A-KG-02",
+      "version": 1,
+      "type": "PAPER",
+      "authors": [
+        {
+          "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+          "name": "Lin Wei（林薇）",
+          "contributorRole": "AUTHOR",
+          "authorOrder": 1,
+          "correspondingAuthor": false
+        },
+        {
+          "scholarId": "S-0f32453b-ae05-45a5-8a47-7fd607eb98e1",
+          "name": "Hu Ning（胡宁）",
+          "contributorRole": "AUTHOR",
+          "authorOrder": 2,
+          "correspondingAuthor": false
+        }
+      ],
+      "institutions": [
+        {
+          "institutionId": "I001",
+          "name": "示例大学"
+        }
+      ],
+      "fields": [
+        {
+          "fieldId": "F0812",
+          "name": "计算机科学与技术"
+        },
+        {
+          "fieldId": "F0830",
+          "name": "环境科学与工程"
+        }
+      ],
+      "paper": {
+        "doi": null,
+        "journalOrConference": "Workshop on Scholarly Data",
+        "keywords": [
+          "knowledge graphs",
+          "data integration"
+        ],
+        "citationCount": 4,
+        "volume": null,
+        "issue": null,
+        "pages": "20–29",
+        "publicationYear": 2022
+      },
+      "visibility": "PUBLIC"
+    },
+    {
+      "title": "Method for Versioning Graph Records",
+      "abstractText": "Synthetic patent metadata for validating the type-specific detail page.",
+      "year": 2023,
+      "source": {
+        "name": "课程模拟数据",
+        "recordUrl": null,
+        "collectedAt": "2026-12-08 15:25:08"
+      },
+      "updatedAt": "2026-12-08 15:25:08",
+      "achievementId": "A-PAT-01",
+      "version": 1,
+      "type": "PATENT",
+      "authors": [
+        {
+          "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+          "name": "Lin Wei（林薇）",
+          "contributorRole": "INVENTOR",
+          "authorOrder": 1,
+          "correspondingAuthor": false
+        }
+      ],
+      "institutions": [
+        {
+          "institutionId": "I001",
+          "name": "示例大学"
+        }
+      ],
+      "fields": [
+        {
+          "fieldId": "F0812",
+          "name": "计算机科学与技术"
+        }
+      ],
+      "patent": {
+        "patentNumber": "DEMO-PAT-001",
+        "applicationDate": "2023-05-12",
+        "authorizationDate": null,
+        "status": "公开示例"
+      },
+      "visibility": "PUBLIC"
+    },
+    {
+      "title": "Open Evidence for Urban Watersheds",
+      "abstractText": "A demonstration project with controlled fields and a decimal funding amount.",
+      "year": 2023,
+      "source": {
+        "name": "课程模拟数据",
+        "recordUrl": null,
+        "collectedAt": "2026-12-08 15:25:08"
+      },
+      "updatedAt": "2026-12-08 15:25:08",
+      "achievementId": "A-PRJ-01",
+      "version": 1,
+      "type": "PROJECT",
+      "authors": [
+        {
+          "scholarId": "S-ec980ff6-d248-41d4-9b37-46643468d12b",
+          "name": "Chen Ming（陈明）",
+          "contributorRole": "PROJECT_LEADER",
+          "authorOrder": 1,
+          "correspondingAuthor": false
+        },
+        {
+          "scholarId": "S-0f32453b-ae05-45a5-8a47-7fd607eb98e1",
+          "name": "Hu Ning（胡宁）",
+          "contributorRole": "PROJECT_LEADER",
+          "authorOrder": 2,
+          "correspondingAuthor": false
+        }
+      ],
+      "institutions": [
+        {
+          "institutionId": "I001",
+          "name": "示例大学"
+        },
+        {
+          "institutionId": "I002",
+          "name": "开放研究院"
+        }
+      ],
+      "fields": [
+        {
+          "fieldId": "F0830",
+          "name": "环境科学与工程"
+        }
+      ],
+      "project": {
+        "projectNumber": "DEMO-PRJ-001",
+        "fundingSource": "课程模拟基金",
+        "fundingAmount": "120000.00",
+        "currency": "CNY",
+        "status": "在研",
+        "startDate": "2023-09-01",
+        "endDate": "2026-08-30"
+      },
+      "visibility": "PUBLIC"
+    },
+    {
+      "title": "Open Research Reuse Award",
+      "abstractText": "Illustrative award metadata. No award was issued to real participants.",
+      "year": 2025,
+      "source": {
+        "name": "课程模拟数据",
+        "recordUrl": null,
+        "collectedAt": "2026-12-08 15:25:08"
+      },
+      "updatedAt": "2026-12-08 15:25:08",
+      "achievementId": "A-AWD-01",
+      "version": 1,
+      "type": "AWARD",
+      "authors": [
+        {
+          "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+          "name": "Lin Wei（林薇）",
+          "contributorRole": "AWARD_RECIPIENT",
+          "authorOrder": 1,
+          "correspondingAuthor": false
+        },
+        {
+          "scholarId": "S-ec980ff6-d248-41d4-9b37-46643468d12b",
+          "name": "Chen Ming（陈明）",
+          "contributorRole": "AWARD_RECIPIENT",
+          "authorOrder": 2,
+          "correspondingAuthor": false
+        }
+      ],
+      "institutions": [
+        {
+          "institutionId": "I002",
+          "name": "开放研究院"
+        }
+      ],
+      "fields": [
+        {
+          "fieldId": "F0812",
+          "name": "计算机科学与技术"
+        }
+      ],
+      "award": {
+        "awardName": "Open Research Reuse Award",
+        "awardLevel": "课程模拟",
+        "awardDate": "2025-03-20"
+      },
+      "visibility": "PUBLIC"
+    },
+    {
+      "title": "An unpublished demo record",
+      "abstractText": "Not a public record.",
+      "year": 2025,
+      "source": {
+        "name": "课程模拟数据",
+        "recordUrl": null,
+        "collectedAt": "2026-12-08 15:25:08"
+      },
+      "updatedAt": "2026-12-08 15:25:08",
+      "achievementId": "A-HIDDEN",
+      "version": 1,
+      "type": "PAPER",
+      "authors": [
+        {
+          "scholarId": "S-bf812486-f4b0-42f3-a900-a5282910b1ca",
+          "name": "Lin Wei（林薇）",
+          "contributorRole": "AUTHOR",
+          "authorOrder": 1,
+          "correspondingAuthor": false
+        }
+      ],
+      "institutions": [
+        {
+          "institutionId": "I001",
+          "name": "示例大学"
+        }
+      ],
+      "fields": [
+        {
+          "fieldId": "F0812",
+          "name": "计算机科学与技术"
+        }
+      ],
+      "paper": {
+        "doi": null,
+        "journalOrConference": "Internal",
+        "keywords": [],
+        "citationCount": 0,
+        "volume": null,
+        "issue": null,
+        "pages": null,
+        "publicationYear": 2025
+      },
+      "visibility": "HIDDEN"
+    }
+  ]
+}
