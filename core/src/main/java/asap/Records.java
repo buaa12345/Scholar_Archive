@@ -91,11 +91,14 @@ public final class Records {
     }
     static long year(D x){return x.n("year")>0?x.n("year"):x.o("paper").n("publicationYear");}
     List<D> refs(String lookup,String key,Object supplied){
+        return refs(key,supplied,id->store.find(lookup,id));
+    }
+    static List<D> refs(String key,Object supplied,java.util.function.Function<String,D> resolve){
         var list=new ArrayList<D>();
         for(Object x:Json.list(supplied)){
             String id=x instanceof String s?s:obj(x).s(key);
             if(id.isBlank())continue;
-            D from=store.find(lookup,id);
+            D from=resolve.apply(id);
             if(from!=null&&list.stream().noneMatch(a->a.s(key).equals(id)))list.add(from.select(key,"name"));
         }return list;
     }

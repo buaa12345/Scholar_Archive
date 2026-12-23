@@ -1,6 +1,8 @@
 package asap.spring;
 
 import asap.*;
+import com.zaxxer.hikari.HikariDataSource;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import java.util.Map;
 import java.util.concurrent.*;
 import org.flywaydb.core.Flyway;
@@ -69,7 +71,23 @@ public class AsapApplication {
         }
     }
 
-    @Bean Api mainApi(Settings settings,ObjectProvider<JavaMailSender> mailProvider){
+    @Bean(destroyMethod="close")
+    @ConditionalOnProperty(name="asap.db.url")
+    HikariDataSource database(Settings settings){
+        var pool=new HikariDataSource();
+        pool.setJdbcUrl(settings.jdbc());
+        pool.setUsername(settings.dbUser());
+        pool.setPassword(settings.dbPassword());
+        pool.setMinimumIdle(1);
+        pool.setMaximumPoolSize(Integer.parseInt(System.getenv().getOrDefault("ASAP_DB_POOL_SIZE","12")));
+        pool.setConnectionTimeout(5000);
+        pool.setValidationTimeout(2000);
+        pool.addDataSourceProperty("cachePrepStmts","true");
+        pool.addDataSourceProperty("prepStmtCacheSize","128");
+        pool.addDataSourceProperty("useLocalSessionState","true");
+        return pool;
+    }
+    @Bean Api mainApi(Settings settings,ObjectProvider<JavaMailSender> mailProvider,ObjectProvider<HikariDataSource> database){
         var encoder=new BCryptPasswordEncoder(12);
         Auth.Passwords passwords=new Auth.Passwords(){
             public String hash(String raw){return "bcrypt-sha256$"+encoder.encode(Json.sha(raw));}
@@ -79,7 +97,7 @@ public class AsapApplication {
         Evidence.Mail mail=settings.role()==Settings.Role.ONLINE?smtp(mailProvider.getIfAvailable(),System.getenv("ASAP_MAIL_FROM")):null;
         ObjectsStore objects=settings.blobMode().equals("obs")&&settings.role()!=Settings.Role.SEARCH?
             new ObsObjects(settings):new ObjectsStore.Local(settings.data().resolve("objects"));
-        return new Api(settings,objects,passwords,mail);
+        return new Api(settings,objects,passwords,mail,settings.jdbc().isBlank()?null:database.getObject());
     }
     static Evidence.Mail smtp(JavaMailSender sender,String from){
         if(sender==null)return null;

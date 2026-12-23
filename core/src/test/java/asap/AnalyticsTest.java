@@ -77,6 +77,21 @@ class AnalyticsTest {
     }
 
     @Test
+    void contractDefaultReusesTheSnapshotWithoutMutatingTheDashboard(){
+        analytics.warm();
+        D saved=store.find("statsSnapshot","dashboard").with("asOf","2024-04-12 10:00:00");
+        store.save("statsSnapshot","dashboard",saved);
+        D overview=analytics.report("getStatsOverview",d("dataScope","ALL"));
+        assertEquals(saved.s("asOf"),overview.s("asOf"));
+        assertEquals("ALL",overview.o("filters").s("dataScope"));
+        assertFalse(overview.containsKey("fields"));
+        D dashboard=analytics.report("getStatsDashboard",d("dataScope","ALL","pageSize",12,"fieldPage",1));
+        assertEquals(saved.s("asOf"),dashboard.s("asOf"));
+        assertFalse(dashboard.o("fields").rows("list").isEmpty());
+        assertEquals(0,analytics.report("getStatsOverview",d("dataScope","REAL")).n("achievementCount"));
+    }
+
+    @Test
     void dashboardOverviewRankingsAndWarmCache() {
         analytics.warm();
         D dash = analytics.report("getStatsDashboard", d());

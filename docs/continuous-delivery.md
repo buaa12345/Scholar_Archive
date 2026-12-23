@@ -6,7 +6,7 @@ GitHub Actions 的 **Verify and package** 在推送到 `main`、`ci/**`、向 `m
 
 1. Java 17 执行 `mvn -B -ntp verify`。五个重点类分别检查 80% 行覆盖率。运行摘要另列整个 core 模块的 JUnit 行、分支和指令覆盖率。缺失报告会导致任务失败。
 2. Node.js 24 按锁文件安装前端依赖，运行 Vue 类型检查及生产构建。
-3. 在临时 MySQL 8 上连续运行两次 Flyway。启动五个 Spring Boot JAR 和独立的 Java 网关，检查 API、权限、治理、重试、统计和索引对账。无头浏览器检查 Vue 搜索、详情、统计、角色隔离、治理及质量报告。独立进程的测试不计入 JUnit 覆盖率。
+3. 在临时 MySQL 8 上连续运行两次 Flyway。启动五个 Spring Boot JAR 和独立的 Java 网关，检查 API、权限、治理、重试、统计和索引对账。无头浏览器分别测试生产构建与仅用于覆盖率的插桩构建。流水线保留单独的 JUnit 报告，另用 JaCoCo 合并七个 Java 模块的单元与联调执行记录，再按行数汇总 Vue 和 TypeScript 的浏览器覆盖率。Java 合并行覆盖率和项目整体行覆盖率均须超过 80%。详见[测试交接](performance-handoff.md)。
 4. 用通过测试的二进制产物构建六个应用镜像，在独立 Compose 项目启动 MySQL、Elasticsearch、五个后端和 Nginx。确认样例已可检索，检查静态资源、公开 API 与管理接口的鉴权，然后回收该项目的容器和卷。
 5. Actions 保存测试报告。非拉取请求运行在检查全部通过后另存发布包。两个产物保留 7 天。发布包不包含数据库、账号运行数据、Docker 镜像或密钥。
 

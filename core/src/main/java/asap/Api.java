@@ -36,7 +36,12 @@ public final class Api implements AutoCloseable {
     private static final Map<String,String> SECURITY=Map.of("X-Content-Type-Options","nosniff","Referrer-Policy","no-referrer","Cache-Control","no-store");
     private static final String CSP="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; img-src 'self' data:";
     public Api(Settings settings,ObjectsStore objects,Auth.Passwords passwords,Evidence.Mail mail){
-        this.settings=settings;contract=new Contract(settings.contract());store=Store.open(settings);blobs=objects;auth=new Auth(store,settings,passwords);
+        this(settings,objects,passwords,mail,null);
+    }
+    public Api(Settings settings,ObjectsStore objects,Auth.Passwords passwords,Evidence.Mail mail,javax.sql.DataSource source){
+        this.settings=settings;contract=new Contract(settings.contract());
+        store=source==null?Store.open(settings):new Store.Sql(settings,true,source);
+        blobs=objects;auth=new Auth(store,settings,passwords);
         records=new Records(store,settings);
         if(settings.role()==ONLINE){auth.seed();records.seed();records.initializeClassification();}
         else if(settings.role()==DATA_EXECUTOR)ReferenceData.install(store);

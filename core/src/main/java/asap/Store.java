@@ -140,8 +140,11 @@ public interface Store {
         }
         private final ThreadLocal<Boolean> analyticsChanged=new ThreadLocal<>();
         public Sql(Settings settings){this(settings,true);}
-        Sql(Settings settings,boolean backfill){
+        private final javax.sql.DataSource source;
+        Sql(Settings settings,boolean backfill){this(settings,backfill,null);}
+        Sql(Settings settings,boolean backfill,javax.sql.DataSource source){
             this.settings=settings;
+            this.source=source;
             if(settings.migrate()){
                 try(var conn=connect();var s=conn.createStatement()){
                     s.execute("CREATE TABLE IF NOT EXISTS asap_document (bucket VARCHAR(40) NOT NULL, id VARCHAR(180) NOT NULL, payload JSON NOT NULL, PRIMARY KEY(bucket,id)) ENGINE=InnoDB");
@@ -155,7 +158,9 @@ public interface Store {
             else if(!Optional.ofNullable(find("meta","catalog-v4-achievements")).orElseGet(Json::d).b("done"))
                 throw new IllegalStateException("Complete V4 backfill before auditing");
         }
-        private Connection connect() throws SQLException{return DriverManager.getConnection(settings.jdbc(),settings.dbUser(),settings.dbPassword());}
+        private Connection connect() throws SQLException{
+            return source==null?DriverManager.getConnection(settings.jdbc(),settings.dbUser(),settings.dbPassword()):source.getConnection();
+        }
         @Override public <T>T tx(Supplier<T> action){return tx(Scope.CATALOG,action);}
         @Override public <T>T tx(Scope scope,Supplier<T> action){
             if(active.get()!=null)return action.get();

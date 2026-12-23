@@ -90,8 +90,7 @@ final class Analytics {
         D payload=store.readSnapshot(()->{
             D saved=store.find("statsSnapshot","dashboard");
             if(matches(revision(),saved))return null;
-            Snapshot s=snapshot();
-            return s.cached("getStatsDashboard"+signature(d()),()->dashboard(s,d(),css));
+            return defaultDashboard(snapshot());
         });
         if(payload!=null)store.tx(Store.Scope.STATISTICS,()->{
             if(matches(revision(),payload))store.save("statsSnapshot","dashboard",payload);
@@ -114,15 +113,23 @@ final class Analytics {
             throw failure;
         }
     }
+    private D defaultDashboard(Snapshot s){
+        // One cold computation per snapshot, shared by the background refresh and public reads.
+        synchronized(s){
+            return s.cached("getStatsDashboard"+signature(d()),()->dashboard(s,d(),css));
+        }
+    }
     private D compute(String op,D q){
         boolean firstPage=q.n("fieldPage")<=1&&q.n("institutionPage")<=1&&(q.n("pageSize")==0||q.n("pageSize")==12);
-        if((op.equals("getStatsDashboard")&&firstPage||op.equals("getStatsOverview"))&&filters(q).isEmpty()){
+        D selected=filters(q);
+        // OpenAPI supplies dataScope=ALL even for a request with no query string.
+        boolean unfiltered=selected.isEmpty()||selected.size()==1&&selected.s("dataScope").equals("ALL");
+        if((op.equals("getStatsDashboard")&&firstPage||op.equals("getStatsOverview"))&&unfiltered){
             D saved=store.find("statsSnapshot","dashboard");
-            if(matches(revision(),saved)){
-                if(op.equals("getStatsDashboard"))return saved;
-                saved.remove("fields");saved.remove("institutions");
-                return saved;
-            }
+            if(!matches(revision(),saved))saved=defaultDashboard(snapshot());
+            D result=saved.with("filters",selected);
+            if(op.equals("getStatsOverview")){result.remove("fields");result.remove("institutions");}
+            return result;
         }
         Snapshot s=snapshot();
         if(op.equals("getCoauthorNetwork")&&!q.s("scholarId").isBlank()&&!Records.visible(store.find("scholars",Records.scholarId(q.s("scholarId")))))

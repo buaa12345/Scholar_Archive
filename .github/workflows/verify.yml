@@ -55,10 +55,15 @@ jobs:
         env:
           CI_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
           CI_MYSQL_PASSWORD: temporary-ci-${{ github.run_id }}
-        run: node scripts/ci-runtime.mjs --mysql
-      - name: Summarize JUnit and core coverage
+        run: |
+          export CI_JACOCO_AGENT="$HOME/.m2/repository/org/jacoco/org.jacoco.agent/0.8.12/org.jacoco.agent-0.8.12-runtime.jar"
+          node scripts/ci-runtime.mjs --mysql
+      - name: Verify Java and overall line coverage above 80%
         if: always()
-        run: python3 scripts/ci-summary.py >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.12/org.jacoco.cli-0.8.12-nodeps.jar -o jacococli.jar
+          echo "594c01125b84864a7fc5a9efab19b71b7de36b27346863f6d7cd0cd45400ceb0  jacococli.jar" | sha256sum -c -
+          python3 scripts/ci-summary.py jacococli.jar >> "$GITHUB_STEP_SUMMARY"
       - name: Store test reports
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -66,6 +71,8 @@ jobs:
           name: tests-${{ github.sha }}
           retention-days: 7
           path: |
+            target/combined/
+            target/coverage/web.json
             core/target/site/jacoco/
             core/target/surefire-reports/TEST-*.xml
             spring-runtime/target/surefire-reports/TEST-*.xml

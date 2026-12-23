@@ -6,7 +6,8 @@ import static asap.Json.*;
 
 /** Only aggregate buckets cross JDBC. Multi-valued filters use EXISTS to avoid multiplying counts. */
 final class SqlStats {
-    private final StringBuilder where=new StringBuilder(" WHERE w.visible=1");
+    private static final String VISIBLE=" WHERE w.visible=1";
+    private final StringBuilder where=new StringBuilder(VISIBLE);
     private final List<Object> args=new ArrayList<>();
     private SqlStats(D q,Set<String> fields){
         if(q.n("yearFrom")>0){where.append(" AND w.work_year>=?");args.add(q.n("yearFrom"));}
@@ -80,8 +81,14 @@ final class SqlStats {
     static Analytics.Rollup aggregate(Connection c,D q,Set<String> fields,Index.Css css)throws SQLException{
         var query=new SqlStats(q,fields);
         var data=new Analytics.Rollup();
-        try(var p=query.statement(c,"SELECT COUNT(DISTINCT s.scholar_id) FROM asap_work w "+
-                "JOIN asap_work_author a ON a.work_id=w.work_id JOIN asap_scholar s ON s.scholar_id=a.scholar_id AND s.visible=1","");
+        // With no filters one published work is sufficient. Avoid materializing every authorship
+        // and probing the entire works table to count each public scholar only once.
+        try(var p=VISIBLE.contentEquals(query.where)
+                ?c.prepareStatement("SELECT COUNT(*) FROM asap_scholar s WHERE s.visible=1 AND "+
+                    "(SELECT 1 FROM asap_work_author a JOIN asap_work w ON w.work_id=a.work_id "+
+                    "WHERE a.scholar_id=s.scholar_id AND w.visible=1 LIMIT 1)=1")
+                :query.statement(c,"SELECT COUNT(DISTINCT s.scholar_id) FROM asap_work w "+
+                    "JOIN asap_work_author a ON a.work_id=w.work_id JOIN asap_scholar s ON s.scholar_id=a.scholar_id AND s.visible=1","");
             var r=p.executeQuery()){r.next();data.scholarCount=r.getLong(1);}
         query.groups(c,"field",data);
         query.groups(c,"institution",data);

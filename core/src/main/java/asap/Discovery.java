@@ -64,21 +64,34 @@ public final class Discovery {
                 return Arrays.stream(words.split("\\s+")).allMatch(corpus::contains);
             });
     }
-    String facetLabel(String key,String id){
-        if(key.equals("fields")||key.equals("institutions")){
-            var map=store.find(key,id);return map==null?id:map.s("name",id);
-        }
-        if(key.equals("authors")){
-            D scholar=store.find("scholars",id);
-            if(Records.visible(scholar))return scholar.s("name",id);
-        }
-        return id;
+    // Resolve only this response's buckets, inside one snapshot. Never cache private names.
+    private List<D> labels(String kind,List<D> buckets){
+        String table=switch(kind){
+            case "fields","institutions"->kind;
+            case "authors"->"scholars";
+            default->null;
+        };
+        Map<String,D> names=table==null?Map.of():store.findMany(table,buckets.stream().map(b->b.s("key")).toList());
+        return buckets.stream().map(b->{
+            String id=b.s("key");
+            D item=names.get(id);
+            String label=item==null||kind.equals("authors")&&!Records.visible(item)?id:item.s("name",id);
+            return d("key",id,"label",label,"count",b.n("doc_count"));
+        }).toList();
+    }
+    D facets(D aggregations){
+        return store.readSnapshot(()->{
+            D result=d();
+            for(String key:List.of("types","years","fields","institutions","authors","sources"))
+                result.put(key,labels(key,aggregations.o(key).rows("buckets")));
+            return result;
+        });
     }
     List<D> buckets(List<D> list,Function<D,List<String>> values,String kind){
         var counts=new HashMap<String,Long>();
         for(D row:list)for(String key:new HashSet<>(values.apply(row)))if(key!=null&&!key.isBlank())counts.merge(key,1L,Long::sum);
-        return counts.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
-            .map(e->d("key",e.getKey(),"label",facetLabel(kind,e.getKey()),"count",e.getValue())).toList();
+        return labels(kind,counts.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+            .map(e->d("key",e.getKey(),"doc_count",e.getValue())).toList());
     }
     D facets(List<D> list){
         return d("types",buckets(list,r->List.of(r.s("type")),"types"),"years",buckets(list,r->List.of(r.s("year")),"years"),
@@ -88,16 +101,22 @@ public final class Discovery {
             "sources",buckets(list,r->List.of(r.o("source").s("name")),"sources"));
     }
     private D scholarSummary(D s){
+        return scholarSummary(s,id->store.find("institutions",id),id->store.find("fields",id));
+    }
+    private D scholarSummary(D s,Function<String,D> universities,Function<String,D> subjects){
         String orcid="";if(s.b("orcidPublic"))orcid=s.s("orcid").replaceFirst("^https://orcid\\.org/","");
         return s.select("scholarId","name","title").with("orcid",orcid.isEmpty()?null:orcid,
-            "institutions",records.refs("institutions","institutionId",s.get("institutionIds")),
-            "fields",records.refs("fields","fieldId",s.get("fieldIds")));
+            "institutions",Records.refs("institutionId",s.get("institutionIds"),universities),
+            "fields",Records.refs("fieldId",s.get("fieldIds"),subjects));
     }
     private D directory(D q){
         if(store instanceof Store.Sql sql)return store.readSnapshot(()->{
             D page=sql.query(c->SqlCatalog.directory(c,q));
-            return page.with("list",page.rows("list").stream().filter(Records::visible).map(this::scholarSummary)
-                .map(this::withBinding).toList());
+            var people=page.rows("list").stream().filter(Records::visible).toList();
+            var universities=store.findMany("institutions",people.stream().flatMap(s->s.ids("institutionIds").stream()).toList());
+            var subjects=store.findMany("fields",people.stream().flatMap(s->s.ids("fieldIds").stream()).toList());
+            return page.with("list",people.stream().map(s->scholarSummary(s,universities::get,subjects::get)
+                .with("bindingStatus",s.s("bindingStatus","NO_PORTAL"))).toList());
         });
         String word=lower(q.s("q"));String urlFree=word.replaceFirst("^https?://orcid\\.org/","").replace("-","");
         var found=store.all("scholars").stream().filter(Records::visible).map(this::scholarSummary).filter(s->{

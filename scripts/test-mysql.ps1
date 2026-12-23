@@ -1,6 +1,8 @@
 param([string]$MysqlBin='D:/MySQL/MySQL Server 8.0/bin',[string]$Scratch,[ValidateRange(1024,65535)][int]$Port=4337,
   [ValidateRange(0,60000)][int]$PortOffset=0,[string]$BuildDirectory='.runtime',
-  [ValidateRange(0,10000000)][int]$DemoRows=0,[switch]$LoadOnly,[switch]$SpringBoot)
+  [ValidateRange(0,10000000)][int]$DemoRows=0,[switch]$LoadOnly,[switch]$SpringBoot,
+  [ValidateRange(0,1000000)][int]$ScaleRows=0,[ValidateRange(1024,65535)][int]$ScaleIndexPort=33976,
+  [ValidateRange(1,300)][int]$Clients=300,[ValidateRange(1,100)][int]$Rounds=3)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $mysql=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysql.exe')).Path
@@ -30,6 +32,10 @@ try{
     if($LASTEXITCODE -ne 0){Get-Content -LiteralPath (Join-Path $runtime 'init.log') -ErrorAction SilentlyContinue;throw 'Isolated MySQL initialization failed.'}
     $opts=@('--no-defaults','--console','--bind-address=127.0.0.1',"--port=$Port",'--mysqlx=OFF','--skip-name-resolve',
         ('"--basedir='+$base+'"'),('"--datadir='+$dir+'"'),('"--init-file='+$init+'"'))
+    if($ScaleRows){
+        if($ScaleRows -lt 100000 -or $SpringBoot -or $DemoRows -or $LoadOnly){throw 'Scale testing requires 100000 to 1000000 rows in a separate run.'}
+        $opts+=@('--innodb-buffer-pool-size=512M','--innodb-flush-log-at-trx-commit=2','--skip-log-bin','--innodb-redo-log-capacity=512M','--max-connections=240')
+    }
     $console=Join-Path $runtime 'mysqld.err'
     $p=Start-Process -FilePath $mysqld -ArgumentList $opts -WorkingDirectory $runtime -WindowStyle Hidden -RedirectStandardError $console -RedirectStandardOutput (Join-Path $runtime 'mysqld.out') -PassThru
     for($i=0;$i -lt 100;$i++){
@@ -42,6 +48,14 @@ try{
         Start-Sleep -Milliseconds 250
     }
     if(!$ready){throw 'MySQL did not become ready.'}
+    if($ScaleRows){
+        $env:CI_MYSQL_PASSWORD=$dbpass
+        try{
+            & node scripts/scale-fixture.mjs $runtime $mysql $Port $ScaleIndexPort $PortOffset $ScaleRows $Clients $Rounds
+            if($LASTEXITCODE -ne 0){throw 'Scale test failed.'}
+        }finally{Remove-Item Env:CI_MYSQL_PASSWORD -ErrorAction SilentlyContinue}
+        return
+    }
     if($SpringBoot){
         if($DemoRows -or $LoadOnly){throw 'Use the isolated Spring Boot test separately from data loading.'}
         $env:CI_MYSQL_PORT=[string]$Port

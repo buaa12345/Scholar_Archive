@@ -125,7 +125,7 @@ public interface Index {
             if(!record.o(subtype).isEmpty())filled++;
             return filled/(double)total;
         }
-        private D publicDoc(D record){
+        static D publicDoc(D record){
             return Records.summary(record).with("abstractText",record.s("abstractText"),"authorIds",record.rows("authors").stream().map(a->a.s("scholarId")).filter(s->!s.isBlank()).toList(),
                 "authorNames",record.rows("authors").stream().map(a->a.s("name")).toList(),
                 "fieldIds",record.rows("fields").stream().map(a->a.s("fieldId")).toList(),
@@ -249,8 +249,8 @@ public interface Index {
             var r=request("POST",indexPath()+"/_search",body);if(r.statusCode()!=200)throw ApiError.unavailable();
             D envelope=Json.read(r.body()),h=envelope.o("hits");
             var list=h.rows("hits").stream().map(x->x.o("_source")).map(Results::withoutIndexFields).toList();
-            D resultFacets=null;if(facets){resultFacets=d();for(var k:List.of("types","years","fields","institutions","authors","sources"))
-                resultFacets.put(k,envelope.o("aggregations").o(k).rows("buckets").stream().map(b->d("key",b.s("key"),"label",logic.facetLabel(k,b.s("key")),"count",b.n("doc_count"))).toList());}
+            if(envelope.b("timed_out")||envelope.o("_shards").n("failed")>0)throw ApiError.unavailable();
+            D resultFacets=facets?logic.facets(envelope.o("aggregations")):null;
             return d("list",list,"total",h.get("total") instanceof Number n?n.longValue():h.o("total").n("value"),"page",p,"pageSize",s,
                 "facets",resultFacets,"dataUpdatedAt",null);
         }

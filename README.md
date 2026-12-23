@@ -80,6 +80,8 @@ docker compose -f deploy/compose.yaml build
 ```
 
 联调脚本只绑定本机，自动测试使用隔离合成样例。四格式导入、增量、治理、批次恢复与索引对账见 [授权数据接入与治理](docs/authorized-import.md)。
+
+接手性能与测试工作的组员请先看[百万条成果压测与测试交接](docs/performance-handoff.md)，其中记录了 300 并发实测、未解决的连接重置和覆盖率验收步骤。
 开发 Vue 时使用 `./scripts/local.ps1 -BackendOnly`，另开终端在 `web` 中执行 `npm install`
 和 `npm run dev`，由 Vite 同源转发到本机 Java 服务。
 

@@ -85,10 +85,7 @@ final class SqlCatalog {
             }
             case "achievements"->{
                 delete(c,bucket,id);
-                long year=Records.year(row);
-                update(c,"INSERT INTO asap_work VALUES (?,?,?,?,?,?,?,?,?,?)",id,row.s("type"),year,Records.visible(row),
-                    Governance.simulated(row),row.s("type").equals("PAPER")?Math.max(0,row.o("paper").n("citationCount")):0,
-                    row.o("source").s("name"),row.get("_dedup"),titleKey(row.s("type"),row.s("title"),year),CatalogAudit.key(row));
+                update(c,"INSERT INTO asap_work VALUES (?,?,?,?,?,?,?,?,?,?)",workValues(id,row).toArray());
                 try(var p=c.prepareStatement("INSERT INTO asap_work_author VALUES (?,?,?,?,?,?)")){
                     int i=0;
                     for(D a:row.rows("authors")){
@@ -103,6 +100,12 @@ final class SqlCatalog {
             }
             default->{}
         }
+    }
+    static List<Object> workValues(String id,D row){
+        long year=Records.year(row);
+        return Arrays.asList(id,row.s("type"),year,Records.visible(row),
+            Governance.simulated(row),row.s("type").equals("PAPER")?Math.max(0,row.o("paper").n("citationCount")):0,
+            row.o("source").s("name"),row.get("_dedup"),titleKey(row.s("type"),row.s("title"),year),CatalogAudit.key(row));
     }
     static String shortName(D row){return Governance.compare(row.s("name").split("[（(]",2)[0]);}
     private static void associations(Connection c,String entity,String id,String kind,List<String> refs)throws SQLException{
@@ -138,9 +141,18 @@ final class SqlCatalog {
         }
         long page=Math.max(1,q.n("page")),size=q.containsKey("pageSize")?q.n("pageSize"):20;
         params.add(size);params.add((page-1)*size);
-        var rows=docs(c,"SELECT d.payload FROM (SELECT s.scholar_id,s.display_name"+filter+
+        var rows=new ArrayList<D>();
+        String sql="SELECT d.payload,(SELECT JSON_UNQUOTE(JSON_EXTRACT(pd.payload,'$.bindingStatus'))"+
+            " FROM asap_portal p JOIN asap_document pd ON pd.bucket='portals' AND pd.id=p.portal_id"+
+            " WHERE p.scholar_id=a.scholar_id ORDER BY p.portal_id LIMIT 1) FROM (SELECT s.scholar_id,s.display_name"+filter+
             " ORDER BY s.display_name,s.scholar_id LIMIT ? OFFSET ?) a JOIN asap_document d ON d.bucket='scholars' AND d.id=a.scholar_id"+
-            " ORDER BY a.display_name,a.scholar_id",params.toArray());
+            " ORDER BY a.display_name,a.scholar_id";
+        try(var p=c.prepareStatement(sql)){
+            bind(p,params);
+            try(var r=p.executeQuery()){
+                while(r.next())rows.add(Json.read(r.getBytes(1)).with("bindingStatus",r.getString(2)));
+            }
+        }
         return d("list",rows,"total",total,"page",page,"pageSize",size);
     }
 }

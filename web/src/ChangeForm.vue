@@ -12,7 +12,7 @@ import type {Material} from './workflow'
 const route=useRoute(),router=useRouter()
 const existing=ref<ChangeRequest|null>(null),record=ref<RecordItem|null>(null),profiles=ref<OwnedProfile[]>([]),owner=ref(''),kind=ref<RecordType>('PAPER')
 const title=ref(''),year=ref(''),abstractText=ref(''),sourceUrl=ref(''),statement=ref('')
-const detail=ref<Record<string,string>>({}),authors=ref<Author[]>([]),materials=ref<Material[]>([]),institutionIds=ref<string[]>([]),fieldIds=ref<string[]>([])
+const detail=ref<Record<string,string|number>>({}),authors=ref<Author[]>([]),materials=ref<Material[]>([]),institutionIds=ref<string[]>([]),fieldIds=ref<string[]>([])
 const fields=ref<{value:string;label:string}[]>([]),institutions=ref<Reference[]>([]),displayId=ref('')
 const loading=ref(false),loadError=ref(''),uploading=ref(false)
 const {busy,error,run,write}=useMutation()
@@ -77,7 +77,7 @@ function content(){
   const before=record.value
   const specific:Record<string,unknown>={}
   for(const field of detailFields[kind.value]){
-    const raw=detail.value[field.key]?.trim()??''
+    const raw=String(detail.value[field.key]??'').trim()
     const old=recordValue(field.key)
     const oldInput=Array.isArray(old)?old.join(', '):String(old??'')
     if(raw===oldInput)continue
