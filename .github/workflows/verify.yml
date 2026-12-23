@@ -1,0 +1,84 @@
+name: Verify and package
+
+on:
+  push:
+    branches: [main, 'ci/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_RANDOM_ROOT_PASSWORD: 'yes'
+          MYSQL_DATABASE: asap_test
+          MYSQL_USER: asap_demo
+          MYSQL_PASSWORD: temporary-ci-${{ github.run_id }}
+        ports: [3306]
+        options: >-
+          --health-cmd="mysqladmin ping --silent -h 127.0.0.1"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify modules, tests and coverage gates
+        run: mvn -B -ntp verify
+      - name: Check and build the Vue client
+        working-directory: web
+        run: |
+          npm ci --replace-registry-host=always --no-audit --no-fund
+          npm run build
+      - name: Test Spring Boot, Flyway, MySQL and Chrome with isolated fixtures
+        env:
+          CI_MYSQL_PORT: ${{ job.services.mysql.ports[3306] }}
+          CI_MYSQL_PASSWORD: temporary-ci-${{ github.run_id }}
+        run: node scripts/ci-runtime.mjs --mysql
+      - name: Summarize JUnit and core coverage
+        if: always()
+        run: python3 scripts/ci-summary.py >> "$GITHUB_STEP_SUMMARY"
+      - name: Store test reports
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: tests-${{ github.sha }}
+          retention-days: 7
+          path: |
+            core/target/site/jacoco/
+            core/target/surefire-reports/TEST-*.xml
+            spring-runtime/target/surefire-reports/TEST-*.xml
+      - name: Assemble tested binaries and deployment templates
+        run: bash scripts/package-release.sh
+      - name: Exercise six images, MySQL, Elasticsearch and Nginx
+        run: bash scripts/check-compose.sh
+      - name: Store validated release
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: scholar-archive-${{ github.sha }}
+          path: target/release-${{ github.sha }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

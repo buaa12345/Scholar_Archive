@@ -1,6 +1,6 @@
 param([string]$MysqlBin='D:/MySQL/MySQL Server 8.0/bin',[string]$Scratch,[ValidateRange(1024,65535)][int]$Port=4337,
   [ValidateRange(0,60000)][int]$PortOffset=0,[string]$BuildDirectory='.runtime',
-  [ValidateRange(0,10000000)][int]$DemoRows=0,[switch]$LoadOnly)
+  [ValidateRange(0,10000000)][int]$DemoRows=0,[switch]$LoadOnly,[switch]$SpringBoot)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $mysql=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysql.exe')).Path
@@ -42,6 +42,19 @@ try{
         Start-Sleep -Milliseconds 250
     }
     if(!$ready){throw 'MySQL did not become ready.'}
+    if($SpringBoot){
+        if($DemoRows -or $LoadOnly){throw 'Use the isolated Spring Boot test separately from data loading.'}
+        $env:CI_MYSQL_PORT=[string]$Port
+        $env:CI_MYSQL_PASSWORD=$dbpass
+        $env:CI_PORT_OFFSET=[string]$PortOffset
+        try{
+            & node scripts/ci-runtime.mjs --mysql
+            if($LASTEXITCODE -ne 0){throw 'Spring Boot integration failed.'}
+        }finally{
+            Remove-Item Env:CI_MYSQL_PORT,Env:CI_MYSQL_PASSWORD,Env:CI_PORT_OFFSET -ErrorAction SilentlyContinue
+        }
+        return
+    }
     Get-ChildItem -LiteralPath 'spring-runtime/src/main/resources/db/migration' -File -Filter 'V*.sql' |
       Sort-Object Name | ForEach-Object {
         Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8 | & $mysql @clientArgs
