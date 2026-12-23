@@ -1,9 +1,12 @@
-param([switch]$Test,[switch]$NoBuild,[switch]$UseMySql,[switch]$BackendOnly)
+param([switch]$Test,[switch]$NoBuild,[switch]$UseMySql,[switch]$BackendOnly,[switch]$UseSearch,
+  [ValidatePattern('^[1-9][0-9]*[mg]$')][string]$OnlineHeap='512m',[ValidateRange(0,60000)][int]$PortOffset=0,
+  [string]$BuildDirectory='.runtime')
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
-if(!$NoBuild){ & (Join-Path $PSScriptRoot 'build-offline.ps1') }
+if(!$NoBuild){ & (Join-Path $PSScriptRoot 'build-offline.ps1') -OutputDirectory $BuildDirectory }
 $runtime=(Join-Path $PWD.Path '.runtime')
-$cp=[IO.File]::ReadAllText((Join-Path $runtime 'classpath.txt')).Trim()
+$buildFull=if([IO.Path]::IsPathRooted($BuildDirectory)){[IO.Path]::GetFullPath($BuildDirectory)}else{[IO.Path]::GetFullPath((Join-Path $PWD.Path $BuildDirectory))}
+$cp=[IO.File]::ReadAllText((Join-Path $buildFull 'classpath.txt')).Trim()
 if($UseMySql){
   if([string]::IsNullOrWhiteSpace($env:ASAP_DB_URL)){throw 'Set the explicitly authorized local MySQL URL and test credentials first.'}
   $jdbc=Get-ChildItem -Path "$HOME/.m2/repository/mysql/mysql-connector-java/*/*.jar","$HOME/.m2/repository/com/mysql/mysql-connector-j/*/*.jar" -File -ErrorAction SilentlyContinue |
@@ -12,8 +15,17 @@ if($UseMySql){
   $cp+=';'+$jdbc.FullName
 }else{Remove-Item Env:ASAP_DB_URL -ErrorAction SilentlyContinue}
 $env:ASAP_MODE='local'; $env:ASAP_SEED='true'; $env:ASAP_BIND='127.0.0.1'
-$env:ASAP_DB_MIGRATE='true'; $env:ASAP_ENABLE_LIVE_SOURCES='false'; $env:ASAP_ORIGIN='http://127.0.0.1:4320'
-$env:ASAP_BLOB_MODE='file'; Remove-Item Env:ASAP_CSS_URL -ErrorAction SilentlyContinue
+$env:ASAP_DB_MIGRATE='true'; $env:ASAP_ENABLE_LIVE_SOURCES='false'
+$env:ASAP_PORT_OFFSET=[string]$PortOffset
+$env:ASAP_ORIGIN='http://127.0.0.1:'+(4320+$PortOffset)
+$env:ASAP_BLOB_MODE='file'
+if($UseSearch){
+  if([string]::IsNullOrWhiteSpace($env:ASAP_CSS_URL)){throw 'Set ASAP_CSS_URL for the explicitly selected local search index.'}
+  $env:ASAP_CSS_INITIALIZE='true'
+}else{
+  Remove-Item Env:ASAP_CSS_URL -ErrorAction SilentlyContinue
+  Remove-Item Env:ASAP_CSS_INITIALIZE -ErrorAction SilentlyContinue
+}
 $env:ASAP_CONTRACT=Join-Path $PWD.Path 'contract/openapi.json'
 $env:ASAP_DATA_DIR=if($Test){Join-Path $runtime ('test-'+[Guid]::NewGuid().ToString('n'))}else{Join-Path $runtime 'local-java-db'}
 $vueOutput=Join-Path $PWD.Path 'web/dist'
@@ -21,6 +33,7 @@ $usingVue=Test-Path -LiteralPath (Join-Path $vueOutput 'index.html')
 $env:ASAP_SITE_DIR=if($usingVue){$vueOutput}else{(Resolve-Path -LiteralPath 'web/public').Path}
 [IO.Directory]::CreateDirectory($env:ASAP_DATA_DIR)|Out-Null
 $roles=[ordered]@{online=4331;search=4332;'crawl-control'=4333;'crawl-executor'=4334;'data-executor'=4335;gateway=4320}
+foreach($role in @($roles.Keys)){$roles[$role]+=$PortOffset}
 if($BackendOnly){if($Test){throw 'The smoke test needs the Java gateway.'};$roles.Remove('gateway')}
 $java=(Get-Command java.exe -ErrorAction Stop).Source
 $children=@()
@@ -29,7 +42,8 @@ try{
     $env:ASAP_PORT=[string]$pair.Value
     $stdout=Join-Path $env:ASAP_DATA_DIR ($pair.Key+'.log')
     $stderr=Join-Path $env:ASAP_DATA_DIR ($pair.Key+'.err')
-    $p=Start-Process -FilePath $java -ArgumentList @('-Xms24m','-Xmx192m','-cp',('"'+$cp+'"'),'asap.PortableMain',$pair.Key) -WorkingDirectory $PWD.Path -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+    $heap=if($pair.Key -eq 'online'){'-Xmx'+$OnlineHeap}elseif($pair.Key -in @('gateway','crawl-control')){'-Xmx512m'}else{'-Xmx192m'}
+    $p=Start-Process -FilePath $java -ArgumentList @('-Xms24m',$heap,'-cp',('"'+$cp+'"'),'asap.PortableMain',$pair.Key) -WorkingDirectory $PWD.Path -WindowStyle Hidden -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
     $children+=$p
     $expected=$pair.Key.Replace('-','_').ToUpperInvariant()
     $ready=$false
@@ -47,11 +61,21 @@ try{
   if($Test){
     & node scripts/smoke.mjs
     if($LASTEXITCODE -ne 0){throw 'Plan C smoke tests failed.'}
+    & node scripts/harvest-smoke.mjs
+    if($LASTEXITCODE -ne 0){throw 'Authorized metadata and governance tests failed.'}
+    $checkClasses=Join-Path $env:ASAP_DATA_DIR 'test-classes'
+    [IO.Directory]::CreateDirectory($checkClasses)|Out-Null
+    & javac -encoding UTF-8 --release 17 -cp $cp -d $checkClasses 'core/src/test/java/asap/HarvestBatchCheck.java' 'core/src/test/java/asap/StatisticsCheck.java'
+    if($LASTEXITCODE -ne 0){throw 'Core fixture checks did not compile.'}
+    & $java -cp ($checkClasses+[IO.Path]::PathSeparator+$cp) asap.HarvestBatchCheck $env:ASAP_DATA_DIR
+    if($LASTEXITCODE -ne 0){throw 'Harvest batch checkpoint and reconciliation tests failed.'}
+    & $java -cp ($checkClasses+[IO.Path]::PathSeparator+$cp) asap.StatisticsCheck $env:ASAP_DATA_DIR
+    if($LASTEXITCODE -ne 0){throw 'Statistics scope and revision tests failed.'}
   }else{
-    if($BackendOnly){Write-Output 'Java services ready for the Node/Vite development server on 4320.'}
+    if($BackendOnly){Write-Output "Java services ready for the Node/Vite development server at $env:ASAP_ORIGIN."}
     else {
-      Write-Output ('View http://127.0.0.1:4320/ ; data: '+$env:ASAP_DATA_DIR)
-      if(!$usingVue){Write-Output 'Vue dist is not built. The Java gateway is serving the bundled English UI.'}
+      Write-Output ("View $env:ASAP_ORIGIN/ ; data: "+$env:ASAP_DATA_DIR)
+    if(!$usingVue){Write-Output 'Vue dist is not built. Run npm ci and npm run build in web to use the browser application.'}
     }
     Write-Output 'Press Ctrl+C in this session to stop the owned Java processes.'
     while($true){

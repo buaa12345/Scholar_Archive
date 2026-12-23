@@ -23,12 +23,13 @@ public final class Api implements AutoCloseable {
     public final HarvestWorker worker;
     private static final Set<String> SCHOLAR_ONLY=Set.of("createClaim","resubmitClaim","appealClaim","listMyClaims","uploadClaimMaterial",
         "createEmailVerification","verifyClaimEmail","createOrcidAuthorization","verifyClaimOrcid","createChangeApplication","resubmitChangeApplication",
-        "getMyNewProfile","saveMyNewProfile","submitNewProfile");
+        "getMyNewProfile","saveMyNewProfile","submitNewProfile","getProfileWorkspace","updateProfileBiography",
+        "listProfileWorkspaceRecords","updateProfileRecordVisibility","listMyChangeApplications","listOwnedProfiles","getClaimResubmissionEvidence");
     private static final Set<String> EVIDENCE=Set.of("uploadClaimMaterial","getClaimMaterialAccess","createEmailVerification","verifyClaimEmail",
         "createOrcidAuthorization","verifyClaimOrcid");
     private static final Set<String> AUTH=Set.of("login","logout","refreshToken","registerResearcher","getCurrentAccount");
     private static final Set<String> CHANGES=Set.of("createChangeApplication","resubmitChangeApplication","getChangeApplication","listAdminChangeApplications",
-        "reviewChangeApplication","listAuditLogs");
+        "reviewChangeApplication","listAuditLogs","listMyChangeApplications");
     private static final Set<String> DISCOVERY=Set.of("listScholars","getScholarPortal","listScholarAchievements","listFields","listInstitutions");
     private static final Map<String,String> FIXTURES=Map.of("/demo/fixtures/hu-ning-institution-proof.png","hu-ning-institution-proof.png",
         "/demo/fixtures/new-profile-institution-proof.png","new-profile-institution-proof.png");
@@ -37,12 +38,30 @@ public final class Api implements AutoCloseable {
     public Api(Settings settings,ObjectsStore objects,Auth.Passwords passwords,Evidence.Mail mail){
         this.settings=settings;contract=new Contract(settings.contract());store=Store.open(settings);blobs=objects;auth=new Auth(store,settings,passwords);
         records=new Records(store,settings);
-        if(settings.role()==ONLINE){auth.seed();records.seed();}
+        if(settings.role()==ONLINE){auth.seed();records.seed();records.initializeClassification();}
         index=Index.open(settings,store);
         if(settings.role()==DATA_EXECUTOR&&index instanceof Index.Css css&&Settings.on("ASAP_CSS_INITIALIZE",false))css.initialize();
         evidence=new Evidence(store,records,blobs,auth,settings,mail);
         discovery=new Discovery(store,records,index);portal=new Portal(store,records,evidence,auth);changes=new Changes(store,records,evidence,auth);
         harvest=new Harvest(store,blobs,auth,settings);worker=new HarvestWorker(harvest,records,index,changes);
+    }
+    public void refreshStatistics(){
+        try{discovery.analytics.warm();}
+        catch(RuntimeException e){System.err.println("Statistics refresh failed: "+e.getClass().getSimpleName());}
+    }
+    public void runScheduledHarvest(){
+        try{harvest.triggerScheduledIncremental();}
+        catch(RuntimeException e){System.err.println("Scheduled harvest check failed: "+e.getClass().getSimpleName());}
+    }
+    public void runDailyMaintenance(){
+        try{
+            long retentionDays=180;
+            try{retentionDays=Math.max(1,Long.parseLong(Settings.get("ASAP_MATERIAL_RETENTION_DAYS","180").strip()));}
+            catch(NumberFormatException ignored){}
+            evidence.cleanupExpiredMaterials(Auth.epoch(),retentionDays);
+            String yesterday=java.time.LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1).toString();
+            if(store.find("auditDigests",yesterday)==null)auth.exportDailyAuditDigest(yesterday,blobs);
+        }catch(RuntimeException e){System.err.println("Daily maintenance failed: "+e.getClass().getSimpleName());}
     }
     private Response special(Request req){
         String k=req.path();

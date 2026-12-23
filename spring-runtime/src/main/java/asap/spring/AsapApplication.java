@@ -44,15 +44,24 @@ public class AsapApplication {
                 }
                 throw new IllegalStateException("Worker did not finish before its lease window");
             }
-            ScheduledExecutorService poll=Executors.newSingleThreadScheduledExecutor();
+            ScheduledExecutorService poll=Executors.newScheduledThreadPool(2);
             try{
                 if(worker)poll.scheduleWithFixedDelay(()->{
                     try{if(role==Settings.Role.CRAWL_EXECUTOR)api.worker.crawl();else api.worker.data();}
                     catch(RuntimeException e){System.err.println("Worker iteration failed: "+e.getClass().getSimpleName());}
                 },100,500,TimeUnit.MILLISECONDS);
-                if(role==Settings.Role.CRAWL_CONTROL&&"cce".equals(System.getenv("ASAP_RUNNER"))){
-                    CceJobs jobs=new CceJobs(api);
-                    poll.scheduleWithFixedDelay(jobs::tick,200,2000,TimeUnit.MILLISECONDS);
+                if(role==Settings.Role.ONLINE)poll.scheduleWithFixedDelay(api::refreshStatistics,500,5000,TimeUnit.MILLISECONDS);
+                if(role==Settings.Role.CRAWL_CONTROL){
+                    if("cce".equals(System.getenv("ASAP_RUNNER"))){
+                        CceJobs jobs=new CceJobs(api);
+                        poll.scheduleWithFixedDelay(jobs::tick,200,2000,TimeUnit.MILLISECONDS);
+                    }
+                    poll.scheduleWithFixedDelay(api::runScheduledHarvest,10_000,60_000,TimeUnit.MILLISECONDS);
+                }
+                String maintFlag=System.getenv("ASAP_DAILY_MAINTENANCE_ENABLED");
+                boolean maintenanceOn=maintFlag==null?settings.cloud():("true".equalsIgnoreCase(maintFlag)||"1".equals(maintFlag));
+                if((role==Settings.Role.ONLINE||role==Settings.Role.DATA_EXECUTOR)&&maintenanceOn){
+                    poll.scheduleWithFixedDelay(api::runDailyMaintenance,30_000,3_600_000,TimeUnit.MILLISECONDS);
                 }
                 new CountDownLatch(1).await();
             }finally{poll.shutdownNow();}

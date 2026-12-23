@@ -17,9 +17,9 @@
 | `web` | 站点、公共检索与门户、登录注册、认领入口和采集工作台 | 4320 |
 
 以原《06-接口设计说明书》及 [补充接口](docs/demo-contract.md) 为契约；合并后的快照是
-`contract/openapi.json`，包括 58 个 API 操作声明。认证、授权和业务数据以 Java 服务为准。
-界面保持英文并复用 `UI设计成果` 延续的样式。认领取证、新建门户表单、申诉和审核运营等页面
-由 `web/public/reference/` 下随项目提交的静态页面提供；这些页面同样调用 Java API。
+`contract/openapi.json`，包括 68 个 API 操作声明。认证、授权和业务数据以 Java 服务为准。
+界面保持英文并复用 `UI设计成果` 的样式。认领取证、新建门户、个人工作台、申诉、审核等页面由 Vue 提供，
+`web/public/reference/` 提供公共样式以及旧链接和 ORCID 回调的转接入口。
 
 ## 本地运行
 
@@ -70,17 +70,22 @@ docker compose -f deploy/compose.yaml build
 
 ### 使用保留的 JDK 联调入口
 
-没有 Maven/npm 构建依赖时，可用 Java 17 和本机 Maven 缓存中的 Jackson 2.x 编译和启动 Java。
-它复用标准后端的核心代码，不启动 Spring Boot；未生成 `web/dist` 时由 Java 网关提供随包英文界面。
+没有 Maven 构建依赖时，可用 Java 17 和本机 Maven 缓存中的 Jackson 2.x 编译和启动 Java。
+它复用标准后端的核心代码，不启动 Spring Boot。浏览器界面需要先在 `web` 中执行 `npm ci` 和 `npm run build`。
+离线 API 冒烟测试可在未构建前端的环境运行。
 
 ```powershell
 ./scripts/local.ps1 -Test     # 独立临时数据；验证后退出
 ./scripts/local.ps1           # 运行 Java 站点，使用 .runtime/local-java-db；Ctrl+C 停止
 ```
 
-联调脚本只绑定本机。测试使用有授权的离线合成样例；采集链路仅导入 3 条元数据，不请求 DBLP 或 OpenAlex。
+联调脚本只绑定本机，自动测试使用隔离合成样例。四格式导入、增量、治理、批次恢复与索引对账见 [授权数据接入与治理](docs/authorized-import.md)。
 开发 Vue 时使用 `./scripts/local.ps1 -BackendOnly`，另开终端在 `web` 中执行 `npm install`
 和 `npm run dev`，由 Vite 同源转发到本机 Java 服务。
+
+已配置并验收本机 DBLP 百万条成果库的工作站，可用 `pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/local-million.ps1`
+以该数据集启动站点。本机 MySQL 和 Elasticsearch 分别监听 `127.0.0.1:4340` 和 `127.0.0.1:4341`，
+Vue 入口仍为 `http://127.0.0.1:4320/`。启动脚本默认从 `D:/ScholarArchive-million` 读取该环境的配置、库和索引。
 
 可选的 `./scripts/test-mysql.ps1 -MysqlBin <MySQL-bin> -Scratch <可写ASCII目录>` 用于测试
 MySQL 8.0。它使用临时实例和随机凭证，默认端口 4337，不连接主机已有的 MySQL。建议在 PowerShell 7 运行。
@@ -120,6 +125,7 @@ python ./scripts/migrate-legacy-demo.py --source <旧站SQLite快照> --backup-d
 
 ## 已验证与待验证
 
+- [统计口径和样例验收](docs/statistics.md)覆盖机构与领域排名、图表下钻、时间窗热点、推荐和合作网络。
 - 多进程 Java 端到端：公开搜索、分页、学者目录及统计；注册、权限隔离、已有认领和新建门户草稿审核；
   异步成果发布；离线采集、治理纠错和索引更新。
 - 同一测试以临时 MySQL 8.0 实例重复验证，迁移 SQL 直接通过 MySQL 客户端执行；
@@ -128,5 +134,5 @@ python ./scripts/migrate-legacy-demo.py --source <旧站SQLite快照> --backup-d
 - Docker Desktop 已通过 `docker compose -f deploy/compose.yaml build` 构建全部 6 个应用镜像，
   包括 Spring Boot 打包与 Vue/Vite 构建。本地 Compose 已验证检索、统计和门户认领页面可以加载；
   真实 CCE、RDS、CSS、OBS 联调仍待验证。
-- 站点启动后，在 `demo/` 运行 `node ./scripts/check-web.mjs` 可只读验证旧页面的 JavaScript 模块 MIME 类型、
+- 站点启动后，在项目根目录运行 `node ./scripts/check-web.mjs` 可只读验证兼容入口的 JavaScript 模块 MIME 类型、
   公开接口与管理接口鉴权，不会写入数据。

@@ -1,25 +1,41 @@
 <script setup lang="ts">
 import {computed,ref,watch,onUnmounted} from 'vue'
 import {useRoute,useRouter,RouterLink} from 'vue-router'
-import {api,current,qs,reference} from './api'
+import {api,current,qs} from './api'
 import type {Diagnostic,Job,Page,Source} from './api'
+import AdminNav from './AdminNav.vue'
+import {catalogOptions,typeLabel} from './catalog'
+import {useMutation} from './workflow'
 const route=useRoute(),router=useRouter()
 const authorized=computed(()=>current.value?.roles.includes('ADMIN')??false)
 const job=ref<Job|null>(null),diagnostic=ref<Diagnostic|null>(null),rows=ref<Job[]>([]),sources=ref<Source[]>([])
+interface Report {status:string;partial:boolean;durationSeconds?:number;stageCounts:{stage:string;count:number}[];outcomes?:Record<string,number>;
+  errors:{recordId:string;stage:string;errorCode:string;message:string}[];errorPage:number;errorPageSize:number;errorTotal:number}
+const report=ref<Report|null>(null)
 const error=ref(''),notice=ref(''),source=ref(''),showNew=ref(false),importFile=ref<File|null>(null),busy=ref(false),jobId=ref('')
-const isTemplate=computed(()=>sources.value.find(x=>x.sourceId===source.value)?.accessMode==='MANUAL_TEMPLATE')
+const chosenSource=computed(()=>sources.value.find(x=>x.sourceId===source.value))
+const isTemplate=computed(()=>chosenSource.value?.accessMode==='MANUAL_TEMPLATE')
+const mode=ref('INCREMENTAL'),types=ref<string[]>([]),fields=ref<{value:string;label:string}[]>([]),fieldIds=ref<string[]>([])
+const fromYear=ref<number|string>(''),toYear=ref<number|string>(''),authorizedFile=ref(false)
+const staged=ref<{importMaterialId:string;rowCount?:number;batchCount?:number}|null>(null)
+const {write}=useMutation()
+watch(source,()=>{types.value=[...(chosenSource.value?.supportedTypes??[])];importFile.value=null;authorizedFile.value=false;staged.value=null})
+watch(showNew,async open=>{
+  if(!open||fields.value.length)return
+  try{fields.value=(await catalogOptions()).fields}catch(e){error.value=e instanceof Error?e.message:'Unable to load fields.'}
+})
 let timer:ReturnType<typeof setTimeout>|undefined
 let request=0
 function cancel(){if(timer)clearTimeout(timer);timer=undefined}
 onUnmounted(cancel)
-const labels:Record<string,string>={'DS-OPENALEX':'OpenAlex','DS-DBLP':'DBLP','DS-TEMPLATE':'Authorized JSON template'}
-function label(v:string){return labels[v]??v}
+const labels:Record<string,string>={'DS-OPENALEX':'OpenAlex','DS-DBLP':'DBLP','DS-TEMPLATE':'Authorized metadata template'}
+function label(v:string){return labels[v]??sources.value.find(s=>s.sourceId===v)?.name??v}
 async function reload(){
   cancel()
   const seq=++request
   if(!authorized.value)return
   const id=String(route.params.id??'')
-  if(!id){job.value=null;diagnostic.value=null}
+  if(!id){job.value=null;diagnostic.value=null;report.value=null}
   try{
     if(id){
       const escaped=encodeURIComponent(id)
@@ -27,6 +43,10 @@ async function reload(){
       if(seq!==request)return
       job.value=result[0];diagnostic.value=result[1]
       if(['PENDING','RUNNING','STOPPING'].includes(job.value.status)&&!job.value.allowedActions?.includes('start'))timer=setTimeout(reload,2000)
+      if(route.query.report){
+        const currentReport=await api<Report>('/admin/crawl-tasks/'+escaped+'/report'+qs({errorPage:route.query.errorPage??1}))
+        if(seq===request)report.value=currentReport
+      }else report.value=null
     }else{
       const [r,s]=await Promise.all([api<Page<Job>>('/admin/crawl-tasks?pageSize=50'),api<Page<Source>>('/admin/data-sources?pageSize=100')])
       if(seq!==request)return
@@ -37,17 +57,22 @@ async function reload(){
 watch(()=>[authorized.value,route.fullPath],()=>{error.value='';notice.value='';reload()},{immediate:true})
 async function submit(){
   const chosen=sources.value.find(s=>s.sourceId===source.value)
-  if(!chosen)return
+  if(!chosen||busy.value)return
   busy.value=true;error.value=''
   try{
     let material:string|null=null
     if(isTemplate.value){
-      if(!importFile.value)throw Error('Choose an authorized JSON template first.')
-      const data=new FormData(); data.set('sourceId',source.value);data.set('file',importFile.value)
-      material=(await api<{importMaterialId:string}>('/admin/import-materials',{method:'POST',body:data})).importMaterialId
+      if(!importFile.value||!authorizedFile.value)throw Error('Choose the file and confirm its use is authorized.')
+      if(!staged.value){
+        const data=new FormData();data.set('sourceId',source.value);data.set('file',importFile.value)
+        staged.value=await api<{importMaterialId:string;rowCount?:number;batchCount?:number}>('/admin/import-materials',{method:'POST',body:data})
+      }
+      material=staged.value.importMaterialId
     }
-    const newJob=await api<Job>('/admin/crawl-tasks',{method:'POST',idem:crypto.randomUUID(),
-      body:{sourceId:source.value,mode:'INCREMENTAL',autoStart:false,scope:{types:chosen.supportedTypes},...(material?{importMaterialId:material}:{})}})
+    const newJob=await write<Job>('/admin/crawl-tasks',{
+      sourceId:source.value,mode:mode.value,autoStart:false,scope:{types:types.value,fieldIds:fieldIds.value,
+        ...(fromYear.value?{yearFrom:Number(fromYear.value)}:{}),...(toYear.value?{yearTo:Number(toYear.value)}:{})},...(material?{importMaterialId:material}:{})
+    })
     showNew.value=false
     await router.push('/admin/tasks/'+encodeURIComponent(newJob.taskId))
   }catch(e){error.value=e instanceof Error?e.message:'Unable to save the job.'}
@@ -63,15 +88,12 @@ async function command(cmd:string){
   }catch(e){error.value=e instanceof Error?e.message:'Command failed.';await reload()}
   finally{busy.value=false}
 }
-function selectFile(e:Event){importFile.value=(e.target as HTMLInputElement).files?.[0]??null}
+function selectFile(e:Event){importFile.value=(e.target as HTMLInputElement).files?.[0]??null;staged.value=null}
 async function findJob(){if(jobId.value.trim())await router.push('/admin/tasks/'+encodeURIComponent(jobId.value.trim()))}
 </script>
 <template>
 <div class="admin">
- <aside class="side"><strong>Administration</strong><RouterLink to="/admin/tasks">Harvesting Jobs</RouterLink>
-  <a :href="reference('/admin/governance')">Data Governance</a><a :href="reference('/admin/claims')">Profile Claims</a>
-  <a :href="reference('/admin/changes')">Record Change Review</a><a :href="reference('/admin/audit')">Audit Log</a>
- </aside>
+ <AdminNav />
  <section class="adminmain"><h1>{{job?'Harvesting Job Details':'Harvesting Jobs'}}</h1>
   <p v-if="!authorized" class="notice">Administrator access required. <RouterLink :to="'/login'+qs({next:route.fullPath})">Sign in</RouterLink></p>
   <template v-else>
@@ -80,9 +102,24 @@ async function findJob(){if(jobId.value.trim())await router.push('/admin/tasks/'
    <div class="row"><button class="primary" @click="showNew=!showNew">New job</button><button @click="reload">Refresh</button></div>
    <form v-if="showNew" class="action-box" @submit.prevent="submit">
     <div class="field"><label for="source">Approved data source *</label><select id="source" required v-model="source">
-      <option value="">Select a source</option><option v-for="s in sources" :key="s.sourceId" :value="s.sourceId">{{label(s.sourceId)}}</option></select></div>
-    <div v-if="isTemplate" class="field"><label for="template">Authorized course template (JSON)</label><input type="file" id="template" required accept=".json,application/json" @change="selectFile"></div>
-    <p class="notice">Save a draft first. Start it explicitly from the job details.</p><button class="primary" :disabled="busy">Save job</button>
+      <option value="">Select a source</option><option v-for="s in sources" :key="s.sourceId" :value="s.sourceId" :disabled="s.available===false">{{label(s.sourceId)}}{{s.available===false?' (disabled)':''}}</option></select></div>
+    <p v-if="chosenSource?.licenseSummary" class="small muted">{{chosenSource.licenseSummary}}</p>
+    <div v-if="isTemplate" class="field">
+      <label for="template">Authorized metadata file</label><input :key="source" type="file" id="template" required accept=".json,.csv,.xlsx,.xml" @change="selectFile">
+      <p class="small muted">JSON, CSV, XLSX or XML. Maximum 100 MiB per file.</p>
+      <label class="row"><input v-model="authorizedFile" type="checkbox" required>I confirm this file contains only public or expressly authorized metadata.</label>
+      <p v-if="staged" class="notice" role="status">{{staged.rowCount??'—'}} records staged in {{staged.batchCount??'—'}} batches.</p>
+    </div>
+    <div class="two">
+      <div class="field"><label for="harvest-mode">Run mode</label><select id="harvest-mode" v-model="mode"><option value="INCREMENTAL">Incremental</option><option value="FULL">Full</option></select></div>
+      <div class="field"><label for="harvest-fields">Limit to research fields</label><select id="harvest-fields" v-model="fieldIds" multiple size="3">
+        <option v-for="field in fields" :key="field.value" :value="field.value">{{field.label}}</option></select></div>
+      <label class="field">First year <input type="number" v-model="fromYear" min="1000" max="2100"></label>
+      <label class="field">Last year <input type="number" v-model="toYear" min="1000" max="2100"></label>
+    </div>
+    <fieldset v-if="chosenSource" class="facet-group"><legend>Record types</legend><div class="checks"><label v-for="kind in chosenSource.supportedTypes" :key="kind">
+      <input type="checkbox" v-model="types" :value="kind">{{typeLabel(kind)}}</label></div></fieldset>
+    <p class="notice">Save a draft first. Start it explicitly from the job details.</p><button class="primary" :disabled="busy||!types.length">Save job</button>
    </form>
    <form class="row pad-top" @submit.prevent="findJob"><label for="find-id">Job ID</label><input id="find-id" required v-model="jobId"><button>Open job</button></form>
    <div class="table-scroll pad-top"><table><thead><tr><th>Job</th><th>Source</th><th>Status</th><th>Stage</th><th>Progress</th></tr></thead>
@@ -90,16 +127,34 @@ async function findJob(){if(jobId.value.trim())await router.push('/admin/tasks/'
     <td>{{label(r.sourceId)}}</td><td>{{r.status}}</td><td>{{r.phase}}</td><td>{{r.progress==null?'—':r.progress+'%'}}</td></tr></tbody></table></div>
   </template>
   <div v-if="job">
-   <p class="id-text">{{job.taskId}}</p><p><span class="tag">{{job.status}}</span> <span class="tag">{{job.phase}}</span> {{job.progress??'Unknown'}}%</p>
+   <p class="id-text">{{job.taskId}}</p><p><span class="tag">{{job.status}}</span> <span class="tag">{{job.phase}}</span> {{job.progress==null?'Progress unavailable':job.progress+'%'}}</p>
+   <p v-if="job.errorCode" class="errorbox" role="alert">{{job.errorCode}}</p>
+   <p v-if="job.truncated" class="notice">This run reached the live-source limit. Its source update watermark was kept at the previous confirmed value.</p>
+   <p v-if="job.checkpoint" class="small muted">Checkpoint · {{job.governBatch??0}} / {{job.fetchBatches??0}} governed batches · {{job.checkpoint.savedAt}}</p>
    <div class="row"><button v-for="cmd in job.allowedActions" :key="cmd" :disabled="busy" @click="command(cmd)">{{cmd==='start'?'Start / Resume':cmd==='retry'?'Retry this source':'Stop safely'}}</button><button @click="reload">Refresh</button></div>
    <div class="stats"><div class="stat"><strong>{{job.fetchedCount??0}}</strong><span>Fetched</span></div><div class="stat"><strong>{{job.processedCount??0}}</strong><span>Processed</span></div>
     <div class="stat"><strong>{{job.indexedCount??0}}</strong><span>Indexed</span></div><div class="stat"><strong>{{job.quarantinedCount??0}}</strong><span>Quarantined</span></div></div>
-   <details class="diagnostics" :open="job.status==='FAILED'" v-if="diagnostic"><summary>Troubleshooting</summary><dl class="kv">
+   <details class="diagnostics" :open="job.status==='FAILED'||!!route.query.diagnostics" v-if="diagnostic"><summary>Troubleshooting</summary><dl class="kv">
     <dt>Category</dt><dd>{{diagnostic.category}}</dd><dt>Error code</dt><dd>{{diagnostic.errorCode??'—'}}</dd>
     <dt>HTTP status</dt><dd>{{diagnostic.response?.httpStatus??'Not recorded'}}</dd><dt>Content type</dt><dd>{{diagnostic.response?.contentType??'Not recorded'}}</dd>
-   </dl><p>No new request was sent to the source by these checks.</p>
-   <a :href="reference('/admin/tasks/'+encodeURIComponent(job.taskId)+'?diagnostics=1')">Open full diagnostics and alternatives</a></details>
-   <p class="row"><RouterLink to="/admin/tasks">Back to jobs</RouterLink><a :href="reference('/admin/tasks/'+encodeURIComponent(job.taskId))">Full job report</a></p>
+   </dl><ul class="rowlist"><li v-for="check in diagnostic.checks" :key="check.key">{{check.key}} · {{check.status}}</li></ul>
+   <p v-if="diagnostic.allowedAlternativeSourceIds?.length">Available alternatives · {{diagnostic.allowedAlternativeSourceIds.map(label).join(', ')}}</p>
+   <p>No new request was sent to the source by these checks.</p></details>
+   <p class="row"><RouterLink to="/admin/tasks">Back to jobs</RouterLink><RouterLink :to="{path:route.path,query:{report:'1'}}">Full job report</RouterLink>
+     <RouterLink :to="{path:'/admin/governance',query:{taskId:job.taskId,status:'ALL'}}">Review data issues</RouterLink></p>
+   <section v-if="report&&route.query.report" class="section-gap"><h2>Execution report</h2><p>{{report.partial?'In progress':'Final'}} · {{report.durationSeconds??'—'}} seconds</p>
+    <ul class="rowlist"><li v-for="stage in report.stageCounts" :key="stage.stage">{{stage.stage}} · {{stage.count}}</li></ul>
+    <dl v-if="report.outcomes" class="kv"><template v-for="[key,text] in [['insertedCount','Inserted'],['updatedCount','Updated'],['linkedCount','Linked'],
+      ['unchangedCount','Unchanged'],['staleCount','Older version'],['filteredCount','Out of scope'],['reviewCount','Needs entity review']]">
+      <dt>{{text}}</dt><dd>{{report.outcomes[key!]??0}}</dd></template></dl>
+    <p v-if="!report.errors.length" class="small muted">No errors recorded.</p>
+    <table v-else><thead><tr><th>Record</th><th>Stage</th><th>Error</th></tr></thead><tbody>
+      <tr v-for="(issue,i) in report.errors" :key="i"><td>{{issue.recordId}}</td><td>{{issue.stage}}</td><td>{{issue.errorCode}} · {{issue.message}}</td></tr>
+    </tbody></table><div class="pager"><span>{{report.errorTotal}} recorded errors</span><div class="row">
+      <RouterLink v-if="report.errorPage>1" :to="{path:route.path,query:{report:'1',errorPage:report.errorPage-1}}">Previous errors</RouterLink>
+      <RouterLink v-if="report.errorPage*report.errorPageSize<report.errorTotal" :to="{path:route.path,query:{report:'1',errorPage:report.errorPage+1}}">Next errors</RouterLink>
+    </div></div>
+   </section>
   </div>
   </template>
  </section>

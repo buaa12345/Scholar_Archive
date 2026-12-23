@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
-import { current, loadAccount, logout, reference } from './api'
+import { current, initializeAccount, logout } from './api'
 const router=useRouter()
 const admin=computed(()=>current.value?.roles.includes('ADMIN')??false)
-onMounted(loadAccount)
+onMounted(initializeAccount)
 async function signOut(){try{await logout()}finally{await router.push('/search')}}
 function skip(){document.getElementById('app-main')?.focus()}
 </script>
@@ -17,13 +17,13 @@ function skip(){document.getElementById('app-main')?.focus()}
       <RouterLink to="/search">Search</RouterLink><RouterLink to="/scholar">Researcher Profiles</RouterLink>
       <RouterLink to="/profile-claim">Profile Claim</RouterLink><RouterLink to="/stats">Research Statistics</RouterLink>
       <RouterLink v-if="admin" to="/admin/tasks">Harvesting Jobs</RouterLink>
-      <a v-if="admin" :href="reference('/admin/claims')">Administration</a>
-      <a v-else-if="current" :href="reference('/claims')">My Claims</a>
+      <RouterLink v-if="admin" to="/admin/claims">Administration</RouterLink>
+      <template v-else-if="current"><RouterLink to="/claims">My Claims</RouterLink><RouterLink to="/workspace">My Workspace</RouterLink></template>
     </nav>
     <div class="spacer"></div>
     <div class="navlinks account-links">
       <template v-if="current">
-        <a :href="reference('/notifications')">Notifications</a><span class="who small muted">{{current.username}}</span>
+        <RouterLink to="/notifications">Notifications</RouterLink><span class="who small muted">{{current.username}}</span>
         <button type="button" @click="signOut">Sign out</button>
       </template>
       <template v-else>

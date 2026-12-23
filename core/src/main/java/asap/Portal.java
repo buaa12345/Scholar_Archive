@@ -35,8 +35,10 @@ public final class Portal {
         var attached=new ArrayList<>(c.ids("materialIds"));
         if(appeal!=null)attached.addAll(appeal.ids("materialIds"));
         String statement=c.s("statement");if(call.admin()&&appeal!=null)statement+="\n\nAppeal reason: "+appeal.s("reason");
+        D orcid=store.find("proof",c.s("orcidVerificationId"));
         return brief(c).with("materials",proof.publishedMaterials(attached.stream().distinct().toList()),"representativeAchievementIds",c.ids("representativeAchievementIds"),
             "statement",statement,"reviewedAt",c.get("reviewedAt"),"reviewComment",c.get("reviewComment"),"reviewHistory",history,
+            "emailVerified",store.find("proof",c.s("emailVerificationId"))!=null,"verifiedOrcid",orcid==null?null:orcid.s("orcid"),
             "appealDeadline",c.n("appealUntil")==0?null:time(c.n("appealUntil")*1000),"canAppeal",canAppeal(c,call),
             "reviewSyncStatus",c.s("reviewSyncStatus","NONE"),"allowedActions",actions);
     }
@@ -117,6 +119,7 @@ public final class Portal {
     private Wire.Result review(Wire.Call c){
         return store.tx(()->{
             D old=owned(c.p.s("claimId"),c,true);requireStatus(old,"PENDING_REVIEW");ApiError.version(old,c.body.n("expectedVersion"));
+            if(old.s("accountId").equals(c.account()))throw ApiError.denied();
             String decision=c.body.s("decision"),comment=c.body.s("comment").strip();
             if(old.n("appealCount")>0&&Set.of("APPROVE","REJECT").contains(decision)&&old.s("originalRejectReviewerId").equals(c.account()))
                 throw ApiError.denied();
@@ -152,13 +155,63 @@ public final class Portal {
             return ok(d("reviewId",rid,"claimId",old.s("claimId"),"decision",decision,"status",outcome,"reviewSyncStatus","APPLIED","version",next.n("version")));
         });
     }
+    private Wire.Result presentation(Wire.Call c){
+        String scholar=Records.scholarId(c.p.s("scholarId"));
+        if(c.op.equals("getProfileWorkspace")){
+            D portal=records.ownedPortal(c.account(),scholar);
+            return ok(d("biography",portal.s("biography"),"version",portal.n("presentationVersion")));
+        }
+        if(c.op.equals("listProfileWorkspaceRecords")){
+            var hidden=new HashSet<>(records.ownedPortal(c.account(),scholar).ids("hiddenAchievements"));
+            return ok(Records.page(records.authored(scholar).stream()
+                .sorted(Comparator.comparingLong(Records::year).reversed().thenComparing(row->row.s("achievementId")))
+                .map(row->Records.summary(row).with("hiddenOnProfile",hidden.contains(row.s("achievementId")))).toList(),c.q));
+        }
+        return store.tx(()->{
+            D portal=records.ownedPortal(c.account(),scholar);
+            long version=portal.n("presentationVersion");
+            if(c.body.n("expectedVersion")!=version)throw ApiError.of(40902,"The profile changed. Refresh it first.");
+            String id=portal.s("portalId");
+            D next,response;
+            if(c.op.equals("updateProfileBiography")){
+                String biography=clean(c.body.s("biography"),2000);
+                if(biography.equals(portal.s("biography")))return ok(d("biography",biography,"version",version));
+                next=portal.with("biography",biography);
+                response=d("biography",biography);
+            }else{
+                String achievement=c.p.s("achievementId");
+                if(!Records.hasAuthor(records.achievement(achievement),scholar))throw ApiError.denied();
+                var hidden=new LinkedHashSet<>(portal.ids("hiddenAchievements"));
+                boolean hide=c.body.b("hiddenOnProfile");
+                response=d("achievementId",achievement,"hiddenOnProfile",hide);
+                if(!(hide?hidden.add(achievement):hidden.remove(achievement)))return ok(response.with("version",version));
+                next=portal.with("hiddenAchievements",new ArrayList<>(hidden));
+            }
+            store.save("portals",id,next.with("presentationVersion",version+1,"updatedAt",time()));
+            auth.audit(c,c.op.equals("updateProfileBiography")?"PROFILE_BIOGRAPHY":"PROFILE_RECORD_VISIBILITY","PORTAL",id,"SUCCESS");
+            return ok(response.with("version",version+1));
+        });
+    }
     Wire.Result run(Wire.Call c){
         return switch(c.op){
+            case "listOwnedProfiles"->ok(d("list",store.all("portals").stream().filter(p->p.s("accountId").equals(c.account())&&p.s("bindingStatus").equals("CLAIMED"))
+                .map(p->store.find("scholars",p.s("scholarId"))).filter(Records::visible).map(s->s.select("scholarId","name"))
+                .sorted(Comparator.comparing((D s)->s.s("name")).thenComparing(s->s.s("scholarId"))).toList()));
+            case "getProfileWorkspace","updateProfileBiography","listProfileWorkspaceRecords","updateProfileRecordVisibility"->presentation(c);
             case "getMyNewProfile"->ok(d("draft",draftView(myDraft(c.account()))));
             case "saveMyNewProfile"->ok(d("draft",saveDraft(c)));
             case "submitNewProfile"->submit(c,true,false);
             case "createClaim"->submit(c,false,false);
             case "resubmitClaim"->submit(c,false,true);
+            case "getClaimResubmissionEvidence"->{
+                D claim=owned(c.p.s("claimId"),c,false);requireStatus(claim,"RETURNED");
+                D email=store.find("proof",claim.s("emailVerificationId"));
+                D orcid=store.find("proof",claim.s("orcidVerificationId"));
+                D scholar=proof.target(claim.s("scholarId"),c.account());
+                boolean reusable=email!=null&&scholar.ids("verificationEmails").contains(email.s("email"));
+                yield ok(d("email",reusable?email.s("email"):null,"emailVerificationId",reusable?email.s("id"):null,
+                    "orcidVerificationId",orcid==null?null:orcid.s("id")));
+            }
             case "getClaim"->ok(detail(owned(c.p.s("claimId"),c,true),c));
             case "getNewProfileForClaim"->{
                 D r=owned(c.p.s("claimId"),c,true);
@@ -167,9 +220,10 @@ public final class Portal {
             }
             case "reviewClaim"->review(c);
             case "listMyClaims","listAdminClaims"->{
-                var rows=store.all("claims").stream().filter(a->c.admin()||a.s("accountId").equals(c.account()));
+                boolean adminQueue=c.op.equals("listAdminClaims");
+                var rows=store.all("claims").stream().filter(a->adminQueue||a.s("accountId").equals(c.account()));
                 String status=c.q.s("status");
-                if(c.admin()&&!Wire.parameters(c.req.query()).containsKey("status"))status=c.q.b("appealOnly")?"APPEALING":"PENDING_REVIEW";
+                if(adminQueue&&!Wire.parameters(c.req.query()).containsKey("status"))status=c.q.b("appealOnly")?"APPEALING":"PENDING_REVIEW";
                 final String selected=status;
                 yield ok(Records.page(rows.filter(a->selected.isBlank()||a.s("status").equals(selected))
                     .filter(a->!c.q.b("appealOnly")||a.n("appealCount")>0)
@@ -184,12 +238,17 @@ public final class Portal {
                 store.save("appeals",r.s("claimId"),d("appealId",id,"claimId",r.s("claimId"),"reason",c.body.s("reason"),"status","SUBMITTED",
                     "materialIds",attachments.stream().map(a->a.s("materialId")).toList()));
                 D next=r.with("version",r.n("version")+1,"status","APPEALING","appealCount",1,"reviewSyncStatus","NONE","updatedAt",time());
-                store.save("claims",r.s("claimId"),next);return at(201,next.select("claimId","status","version","appealCount").with("appealId",id),"/api/v1/claims/"+r.s("claimId"));
+                store.save("claims",r.s("claimId"),next);auth.audit(c,"CLAIM_APPEAL","CLAIM_APPLICATION",r.s("claimId"),"SUCCESS");
+                return at(201,next.select("claimId","status","version","appealCount").with("appealId",id),"/api/v1/claims/"+r.s("claimId"));
             });
             case "acceptClaimAppeal"->store.tx(()->{
                 D r=owned(c.p.s("claimId"),c,true);ApiError.version(r,c.body.n("expectedVersion"));requireStatus(r,"APPEALING");
                 D appeal=store.require("appeals",r.s("claimId"));store.save("appeals",r.s("claimId"),appeal.with("status","ACCEPTED"));
                 D next=r.with("version",r.n("version")+1,"status","PENDING_REVIEW","updatedAt",time());store.save("claims",r.s("claimId"),next);
+                String rid=id("R");
+                store.save("claimReviews",rid,d("claimId",r.s("claimId"),"reviewId",rid,"reviewerAccountId",c.account(),"decision","APPEAL_ACCEPT",
+                    "comment",c.body.s("comment"),"reviewedAt",time(),"sequence",next.n("version")));
+                auth.audit(c,"CLAIM_APPEAL_ACCEPT","CLAIM_APPLICATION",r.s("claimId"),"SUCCESS");
                 Records.notify(store,r.s("accountId"),"CLAIM_APPEAL_ACCEPTED","Appeal accepted for review",r.s("claimId"));return ok(detail(next,c));
             });
             case "listNotifications"->ok(Records.page(store.all("notifications").stream().filter(n->n.s("accountId").equals(c.account()))

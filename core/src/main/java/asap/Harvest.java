@@ -8,7 +8,8 @@ import static asap.Wire.Result.*;
 public final class Harvest {
     static final Set<String> TERMINAL=Set.of("FAILED","STOPPED","SUCCEEDED");
     static final String[] DETAIL={"taskId","sourceId","sourceName","mode","status","phase","progress","phaseProgress","fetchedCount","processedCount","acceptedCount",
-        "indexedCount","quarantinedCount","failedCount","estimatedTotal","executionAttempt","errorCode","errorMessage","checkpoint","version","startedAt","createdAt","finishedAt","pollAfterSeconds"};
+        "indexedCount","quarantinedCount","failedCount","estimatedTotal","executionAttempt","errorCode","errorMessage","checkpoint","version","startedAt","createdAt","finishedAt","pollAfterSeconds",
+        "scope","insertedCount","updatedCount","linkedCount","unchangedCount","staleCount","filteredCount","reviewCount","fetchBatches","governBatch","truncated"};
     final Store store;
     final ObjectsStore objects;
     final Auth auth;
@@ -64,15 +65,21 @@ public final class Harvest {
         if(execute)exclusive(s.s("sourceId"),"");
         if(s.s("adapter").equals("template")){
             D upload=store.find("imports",b.s("importMaterialId"));
-            if(upload==null||!upload.s("sourceId").equals(s.s("sourceId")))throw ApiError.of(40002,"Upload an authorized JSON template first.");
+            if(upload==null||!upload.s("sourceId").equals(s.s("sourceId")))throw ApiError.of(40002,"Upload an authorized metadata file first.");
         }else if(!b.s("importMaterialId").isBlank())throw ApiError.of(40002,"This source does not use import files.");
         if(!s.s("adapter").equals("template")&&!settings.liveSources())throw ApiError.of(40302,"Live harvesting is disabled in this deployment.");
+        if(!s.s("adapter").equals("template")&&execute)throw ApiError.field("autoStart","Save a draft and explicitly start live harvesting.");
+        String query=s.s("adapter").equals("template")?"":Settings.get("ASAP_LIVE_QUERY","knowledge graphs").strip();
+        D scopeIdentity=d("source",s.s("sourceId"),"scope",scope);
+        if(!query.isBlank())scopeIdentity.put("query",query);
         D t=d("taskId",id("T"),"sourceId",s.s("sourceId"),"sourceName",s.s("name"),"mode",b.s("mode","INCREMENTAL"),"scope",scope,
-            "scopeKey",signature(d("source",s.s("sourceId"),"scope",scope)),"importMaterialId",b.get("importMaterialId"),"remark",b.get("remark"),
+            "scopeKey",signature(scopeIdentity),"liveQuery",query,"importMaterialId",b.get("importMaterialId"),"remark",b.get("remark"),
             "status","PENDING","phase","WAITING","progress",0,"phaseProgress",0,"version",1,"fetchedCount",0,"processedCount",0,
             "acceptedCount",0,"indexedCount",0,"quarantinedCount",0,"failedCount",0,"mergedCount",0,"estimatedTotal",null,
             "executionAttempt",1,"errorCode",null,"errorMessage",null,"checkpoint",null,"requested",execute,"createdAt",time(),"startedAt",null,
-            "finishedAt",null,"pollAfterSeconds",2,"attemptReports",List.of(),"errors",List.of(),"recordVersions",List.of());
+            "finishedAt",null,"pollAfterSeconds",2,"attemptReports",List.of(),"errors",List.of(),
+            "fetchBatches",0,"governBatch",0,"indexBatch",0,"insertedCount",0,"updatedCount",0,"linkedCount",0,
+            "unchangedCount",0,"staleCount",0,"filteredCount",0,"reviewCount",0,"sourceWatermark",0);
         save(t);auth.audit(c,"CRAWL_TASK_CREATE","CRAWL_TASK",t.s("taskId"),"SUCCESS");return t;
     }
     private Wire.Result control(Wire.Call c,String cmd){
@@ -85,7 +92,19 @@ public final class Harvest {
             else{
                 exclusive(t.s("sourceId"),t.s("taskId"));source(t.s("sourceId"));
                 boolean wasQueued=t.get("startedAt")!=null;
-                String phase=t.s("rawObject").isEmpty()?"WAITING":t.s("phase").equals("INDEXING")?"INDEXING":"GOVERNING";
+                String phase=switch(t.s("phase")){
+                    case "INDEXING"->"INDEXING";
+                    case "GOVERNING"->"GOVERNING";
+                    default->"WAITING";
+                };
+                if(cmd.equals("retry")&&phase.equals("INDEXING")){
+                    D batch=store.find("harvestBatches",batchId(t.s("taskId"),t.n("indexBatch")));
+                    for(D version:batch==null?t.rows("recordVersions"):batch.rows("recordVersions")){
+                        String id=version.s("achievementId")+":"+version.n("version");
+                        D dead=store.find("indexDead",id);
+                        if(dead!=null){store.save("indexEvents",id,dead.with("attempts",0,"next",0));store.delete("indexDead",id);}
+                    }
+                }
                 next=step(t,"status","PENDING","phase",phase,"requested",true,"executionAttempt",t.n("executionAttempt")+(wasQueued?1:0),
                     "startedAt",null,"finishedAt",null,"errorCode",null,"errorMessage",null,"failedCount",0,"retryAfter",0,
                     "leaseId","","leaseUntil",0,"observation",null,"next",0,"autoRetries",0);
@@ -93,16 +112,80 @@ public final class Harvest {
             save(next);auth.audit(c,"HARVEST_"+cmd.toUpperCase(Locale.ROOT),"CRAWL_TASK",t.s("taskId"),"SUCCESS");return accepted(next);
         });
     }
+    /**
+     * Configurable periodic incremental harvest trigger to enforce the <= 7-day source update SLA.
+     */
+    public List<D> triggerScheduledIncremental(){
+        if(!Settings.on("ASAP_SCHEDULED_HARVEST_ENABLED",false)||!settings.liveSources())return List.of();
+        long interval;
+        try{interval=Math.max(300,Long.parseLong(Settings.get("ASAP_SCHEDULED_HARVEST_INTERVAL_SECONDS","86400")));}
+        catch(NumberFormatException e){interval=86400;}
+        var sourceIds=Arrays.stream(Settings.get("ASAP_SCHEDULED_HARVEST_SOURCES","DS-OPENALEX,DS-DBLP").split(","))
+            .map(String::strip).filter(s->!s.isBlank()).toList();
+        return triggerScheduledIncremental(Auth.epoch(),interval,sourceIds);
+    }
+    List<D> triggerScheduledIncremental(long nowEpoch,long intervalSeconds,List<String> sourceIds){
+        var created=new ArrayList<D>();
+        for(String sid:sourceIds){
+            D task=store.tx(()->{
+                D src=store.find("sources",sid);
+                if(src==null||!src.b("enabled")||!src.s("whitelistStatus").equals("APPROVED")||src.s("licenseSummary").isBlank())return null;
+                if(src.s("adapter").equals("template"))return null;
+                if(store.all("tasks").stream().anyMatch(t->t.s("sourceId").equals(sid)&&active(t)))return null;
+                String metaKey="scheduled-harvest:"+sid;
+                D last=store.find("meta",metaKey);
+                if(last!=null&&nowEpoch-last.n("lastTriggeredEpoch")<intervalSeconds)return null;
+                D scope=d("types",src.ids("supportedTypes").stream().sorted().toList(),"fieldIds",List.of(),"yearFrom",null,"yearTo",null);
+                String query=Settings.get("ASAP_LIVE_QUERY","knowledge graphs").strip();
+                D scopeIdentity=d("source",sid,"scope",scope);
+                if(!query.isBlank())scopeIdentity.put("query",query);
+                D t=d("taskId",id("T"),"sourceId",sid,"sourceName",src.s("name"),"mode","INCREMENTAL","scope",scope,
+                    "scopeKey",signature(scopeIdentity),"liveQuery",query,"importMaterialId",null,"remark","Scheduled incremental sync",
+                    "status","PENDING","phase","WAITING","progress",0,"phaseProgress",0,"version",1,"fetchedCount",0,"processedCount",0,
+                    "acceptedCount",0,"indexedCount",0,"quarantinedCount",0,"failedCount",0,"mergedCount",0,"estimatedTotal",null,
+                    "executionAttempt",1,"errorCode",null,"errorMessage",null,"checkpoint",null,"requested",true,"createdAt",time(nowEpoch*1000),
+                    "startedAt",null,"finishedAt",null,"pollAfterSeconds",2,"attemptReports",List.of(),"errors",List.of(),
+                    "fetchBatches",0,"governBatch",0,"indexBatch",0,"insertedCount",0,"updatedCount",0,"linkedCount",0,
+                    "unchangedCount",0,"staleCount",0,"filteredCount",0,"reviewCount",0,"sourceWatermark",0);
+                save(t);
+                store.save("meta",metaKey,d("lastTriggeredEpoch",nowEpoch,"lastTaskId",t.s("taskId"),"at",time(nowEpoch*1000)));
+                auth.auditSystem("SCHEDULED_HARVEST_TRIGGER","CRAWL_TASK",t.s("taskId"),"SUCCESS");
+                return t;
+            });
+            if(task!=null)created.add(task);
+        }
+        return created;
+    }
+    static String batchId(String taskId,long batch){return taskId+":"+String.format(Locale.ROOT,"%012d",batch);}
     private D report(D t,D q){
         var stages=List.of(d("stage","FETCHING","count",t.n("fetchedCount")),d("stage","GOVERNING","count",t.n("processedCount")),d("stage","INDEXING","count",t.n("indexedCount")));
-        List<D> errors=new ArrayList<>(t.rows("errors"));
-        if(!t.s("errorCode").isBlank())errors.add(d("recordId",t.s("taskId"),"stage",t.s("phase"),"errorCode",t.s("errorCode"),"message",t.s("errorMessage")));
-        D page=Records.page(errors,d("page",q.n("errorPage")>0?q.n("errorPage"):1,"pageSize",q.n("errorPageSize")>0?q.n("errorPageSize"):20));
-        return d("taskId",t.s("taskId"),"status",t.s("status"),"partial",!TERMINAL.contains(t.s("status")),"stageCounts",stages,"errors",page.get("list"),
-            "errorPage",page.get("page"),"errorPageSize",page.get("pageSize"),"errorTotal",page.get("total"),"lastCheckpoint",t.get("checkpoint"),
+        long currentPage=q.n("errorPage")>0?q.n("errorPage"):1,pageSize=q.n("errorPageSize")>0?q.n("errorPageSize"):20;
+        long start=(currentPage-1)*pageSize,total=0;
+        var errors=new ArrayList<D>();
+        if(t.n("fetchBatches")>0){
+            for(long i=0;i<t.n("governBatch");i++){
+                D batch=store.find("harvestBatches",batchId(t.s("taskId"),i));if(batch==null)break;
+                List<D> issues=batch.rows("errors");
+                if(total+issues.size()>start&&errors.size()<pageSize){
+                    int from=(int)Math.max(0,start-total),to=(int)Math.min(issues.size(),from+pageSize-errors.size());
+                    errors.addAll(issues.subList(from,to));
+                }
+                total+=issues.size();
+            }
+        }else{
+            List<D> legacy=t.rows("errors");total=legacy.size();
+            if(start<total)errors.addAll(legacy.subList((int)start,(int)Math.min(total,start+pageSize)));
+        }
+        if(!t.s("errorCode").isBlank()){
+            if(total>=start&&errors.size()<pageSize)errors.add(d("recordId",t.s("taskId"),"stage",t.s("phase"),"errorCode",t.s("errorCode"),"message",t.s("errorMessage")));
+            total++;
+        }
+        return d("taskId",t.s("taskId"),"status",t.s("status"),"partial",!TERMINAL.contains(t.s("status")),"stageCounts",stages,"errors",errors,
+            "errorPage",currentPage,"errorPageSize",pageSize,"errorTotal",total,"lastCheckpoint",t.get("checkpoint"),
             "durationSeconds",t.n("startedEpoch")==0?null:Math.max(0,(t.n("finishedEpoch")==0?Auth.epoch():t.n("finishedEpoch"))-t.n("startedEpoch")),
             "qualitySummary",d("duplicateMergedCount",t.n("mergedCount"),"quarantinedCount",t.n("quarantinedCount"),"unclassifiedCount",0,
-                "duplicateRate",t.n("processedCount")==0?0:t.n("mergedCount")/(double)t.n("processedCount")),"attemptReports",t.rows("attemptReports"));
+                "duplicateRate",t.n("processedCount")==0?0:t.n("mergedCount")/(double)t.n("processedCount")),"attemptReports",t.rows("attemptReports"),
+            "outcomes",t.select("insertedCount","updatedCount","linkedCount","unchangedCount","staleCount","quarantinedCount","filteredCount","reviewCount"));
     }
     private D diagnostics(D t){
         String error=t.s("errorCode"),src=t.s("sourceId");
@@ -130,18 +213,19 @@ public final class Harvest {
         D q=c.q;
         return switch(c.op){
             case "listDataSources"->ok(Records.page(store.all("sources").stream().filter(s->!q.containsKey("enabled")||s.b("enabled")==q.b("enabled"))
-                    .map(s->s.with("activeTaskId",store.all("tasks").stream().filter(t->active(t)&&t.s("sourceId").equals(s.s("sourceId"))).map(t->t.s("taskId")).findFirst().orElse(null))).toList(),q));
+                    .map(s->s.with("available",s.b("enabled")&&s.s("whitelistStatus").equals("APPROVED")&&
+                        (s.s("adapter").equals("template")||settings.liveSources()),"activeTaskId",store.all("tasks").stream()
+                        .filter(t->active(t)&&t.s("sourceId").equals(s.s("sourceId"))).map(t->t.s("taskId")).findFirst().orElse(null))).toList(),q));
             case "uploadImportMaterial"->{
                 String sid=c.textPart("sourceId");D s=source(sid);
                 if(!s.s("adapter").equals("template"))throw ApiError.of(41501,"Choose a template import source.");
-                var f=c.part("file");if(f.body().length>8*1024*1024)throw ApiError.of(41301,"Import file is too large.");
-                Object parsed=Json.parse(f.body());
-                List<?> rows=parsed instanceof List<?> a?a:Json.list(obj(parsed).get("records"));
-                if(rows.isEmpty()||rows.stream().anyMatch(x->!(x instanceof Map)))throw ApiError.of(40002,"The template must contain an array of records.");
+                var f=c.part("file");
                 String id=id("IM"),key="imports/"+id;
-                objects.put(key,f.body(),"application/json");
-                D value=d("importMaterialId",id,"sourceId",sid,"fileName",clean(f.fileName(),160),"objectKey",key,"size",f.body().length,"status","AVAILABLE","createdAt",time());
-                store.save("imports",id,value);yield at(201,value.select("importMaterialId","sourceId","fileName","size","status"),"/api/v1/admin/import-materials/"+id);
+                var staged=ImportFiles.stage(f,key,s,objects);
+                D value=d("importMaterialId",id,"sourceId",sid,"fileName",clean(f.fileName(),160),"objectKey",key,"size",f.body().length,
+                    "checksum",sha(f.body()),"status","AVAILABLE","createdAt",time(),"format",staged.format(),"rowCount",staged.count(),"batchCount",staged.batches());
+                store.tx(()->{store.save("imports",id,value);auth.audit(c,"IMPORT_UPLOAD","IMPORT_MATERIAL",id,"SUCCESS");return null;});
+                yield at(201,value.select("importMaterialId","sourceId","fileName","size","status","checksum","format","rowCount","batchCount"),"/api/v1/admin/import-materials/"+id);
             }
             case "createCrawlTask"->store.tx(()->{D t=newTask(c);return t.b("requested")?accepted(t):at(201,accept(t),"/api/v1/admin/crawl-tasks/"+t.s("taskId"));});
             case "getCrawlTask","getTask"->ok(detail(task(c.p.s("taskId"))));
@@ -162,19 +246,41 @@ public final class Harvest {
             case "retryCrawlTask"->control(c,"retry");
             case "listGovernanceRecords"->ok(Records.page(store.all("governance").stream().filter(a->List.of("status","taskId").stream()
                 .allMatch(k->q.s(k).isBlank()||q.s(k).equals(a.s(k)))).sorted(Comparator.comparing((D a)->a.s("updatedAt")).reversed()).toList(),q));
+            case "getIndexReconciliation"->ok(IndexReconciliation.status(store));
+            case "startIndexReconciliation"->store.tx(()->{
+                D job=IndexReconciliation.start(store,c.account());auth.audit(c,"INDEX_RECONCILIATION","INDEX",job.s("id"),"SUCCESS");
+                return at(202,job,"/api/v1/admin/index-reconciliation");
+            });
+            case "listAchievementSources"->{
+                String id=c.p.s("achievementId");store.require("achievements",id);
+                var current=store.project("sourceIdentity",v->v.s("achievementId").equals(id)&&v.containsKey("sourceId")?v:null);
+                var history=store.all("sourceObservations").stream().filter(v->v.s("achievementId").equals(id))
+                    .sorted(Comparator.comparing((D v)->v.s("capturedAt")).reversed()).toList();
+                yield ok(d("bindings",current,"history",Records.page(history,q)));
+            }
             case "resolveGovernanceRecord"->store.tx(()->{
                 String id=c.p.s("id");D old=store.require("governance",id);
                 ApiError.version(old,c.body.n("expectedVersion"));
-                if(!old.s("status").equals("QUARANTINED")||old.b("resolutionPending"))throw ApiError.conflict("This record has already been handled.");
+                String decision=c.body.s("decision");
+                boolean split=decision.equals("SPLIT");
+                if(old.b("resolutionPending")||!(split?old.s("status").equals("RESOLVED")&&old.s("resolvedDecision").equals("LINK"):
+                    Set.of("QUARANTINED","PENDING_REVIEW").contains(old.s("status"))))throw ApiError.conflict("This decision is unavailable for the current status.");
                 if(c.body.s("comment").isBlank())throw ApiError.of(40002,"Explain the decision.");
                 D next=old.with("reviewComment",c.body.s("comment"),"updatedAt",time(),"version",old.n("version")+1);
-                if(c.body.s("decision").equals("EXCLUDE"))next=next.with("status","EXCLUDED");
+                if(decision.equals("EXCLUDE"))next=next.with("status","EXCLUDED");
                 else{
-                    if(c.body.o("correction").isEmpty())throw ApiError.of(40002,"Supply at least one correction.");
-                    store.save("governanceEvents",id,d("id",id,"actor",c.account(),"correction",c.body.o("correction")));
+                    if(decision.equals("CORRECT")&&c.body.o("correction").isEmpty())throw ApiError.of(40002,"Supply at least one correction.");
+                    String target=c.body.s("targetAchievementId");
+                    if(decision.equals("LINK")&&!old.ids("candidateAchievementIds").contains(target))
+                        throw ApiError.field("targetAchievementId","Choose a candidate shown on this review.");
+                    store.save("governanceEvents",id,d("id",id,"actor",c.account(),"correction",c.body.o("correction"),
+                        "decision",decision,"targetAchievementId",target));
                     next=next.with("resolutionPending",true);
                 }
-                store.save("governance",id,next);auth.audit(c,"GOVERNANCE_RESOLVE","CRAWL_TASK",old.s("taskId"),c.body.s("decision"));return ok(next);
+                store.save("governance",id,next);
+                store.save("governanceHistory",id+":"+next.n("version"),d("recordId",id,"actor",c.account(),"decision",decision,"priorStatus",old.s("status"),
+                    "priorAchievementId",old.get("achievementId"),"targetAchievementId",c.body.get("targetAchievementId"),"comment",c.body.s("comment"),"at",time()));
+                auth.audit(c,"GOVERNANCE_RESOLVE","CRAWL_TASK",old.s("taskId"),decision);return ok(next);
             });
             default->throw ApiError.missing();
         };

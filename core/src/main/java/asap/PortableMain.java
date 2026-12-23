@@ -15,11 +15,12 @@ public final class PortableMain {
         if(s.role()==GATEWAY){serve(s,new Gateway(s)::run);return;}
         Api api=new Api(s,ObjectsStore.local(s),Auth.PORTABLE,null);
         boolean worker=s.role()==CRAWL_EXECUTOR||s.role()==DATA_EXECUTOR;
-        ScheduledExecutorService executor=worker?Executors.newSingleThreadScheduledExecutor():null;
+        ScheduledExecutorService executor=worker||s.role()==ONLINE?Executors.newSingleThreadScheduledExecutor():null;
         if(worker)executor.scheduleWithFixedDelay(()->{
             try{if(s.role()==CRAWL_EXECUTOR)api.worker.crawl();else api.worker.data();}
             catch(RuntimeException e){System.err.println("Worker iteration failed: "+e.getClass().getSimpleName());}
         },200,360,TimeUnit.MILLISECONDS);
+        if(s.role()==ONLINE)executor.scheduleWithFixedDelay(api::refreshStatistics,500,5000,TimeUnit.MILLISECONDS);
         var server=serve(s,api::handle);
         Runtime.getRuntime().addShutdownHook(new Thread(()->{server.stop(1);if(executor!=null)executor.shutdownNow();api.close();}));
     }
@@ -31,8 +32,9 @@ public final class PortableMain {
                 var uri=exchange.getRequestURI();
                 var headers=new LinkedHashMap<String,String>();
                 exchange.getRequestHeaders().forEach((k,v)->headers.put(k,v.get(0)));
-                byte[] input=exchange.getRequestBody().readNBytes(9*1024*1024+1);
-                Wire.Response r=input.length>9*1024*1024?Wire.Response.json(413,
+                int limit=Wire.requestBodyLimit(uri.getPath());
+                byte[] input=exchange.getRequestBody().readNBytes(limit+1);
+                Wire.Response r=input.length>limit?Wire.Response.json(413,
                     Json.d("code",41301,"msg","Request is too large.","data",null,"traceId",Json.id("tr_"))):
                     handler.apply(new Wire.Request(exchange.getRequestMethod(),uri.getPath(),uri.getRawQuery(),headers,input,exchange.getRemoteAddress().getAddress().getHostAddress()));
                 r.headers().forEach((k,v)->exchange.getResponseHeaders().set(k,v));

@@ -125,6 +125,46 @@ public final class Auth {
         store.save("audit",key,d("logId",key,"actorAccountId",c.actor==null?null:c.actor.id,"actorRole",c.actor==null?"SYSTEM":c.actor.role,
             "action",action,"targetType",type,"targetId",subject,"result",result,"traceId",c.trace,"createdAt",time()));
     }
+    public void auditSystem(String action,String type,String subject,String result){
+        String key=id("AU");
+        store.save("audit",key,d("logId",key,"actorAccountId",null,"actorRole","SYSTEM",
+            "action",action,"targetType",type,"targetId",subject,"result",result,"traceId",id("sys_"),"createdAt",time()));
+    }
+    /**
+     * AC-S05 daily SHA-256 audit log digest export for tamper-evident verification.
+     */
+    public D exportDailyAuditDigest(String dateYmd,ObjectsStore objects){
+        List<D> rows=store.all("audit").stream()
+            .filter(r->r.s("createdAt").startsWith(dateYmd))
+            .sorted(Comparator.comparing((D r)->r.s("createdAt")).thenComparing(r->r.s("logId")))
+            .toList();
+        String hash=signature(rows);
+        String objectKey="audit-digests/"+dateYmd;
+        D manifest=d("date",dateYmd,"count",rows.size(),"sha256",hash,
+            "firstLogId",rows.isEmpty()?null:rows.get(0).s("logId"),
+            "lastLogId",rows.isEmpty()?null:rows.get(rows.size()-1).s("logId"),
+            "objectKey",objectKey,"generatedAt",time());
+        if(objects!=null)objects.put(objectKey,Json.bytes(manifest),"application/json");
+        store.save("auditDigests",dateYmd,manifest);
+        return manifest;
+    }
+    public boolean verifyDailyAuditDigest(String dateYmd,ObjectsStore objects){
+        D saved=store.find("auditDigests",dateYmd);
+        if(saved==null)return false;
+        List<D> rows=store.all("audit").stream()
+            .filter(r->r.s("createdAt").startsWith(dateYmd))
+            .sorted(Comparator.comparing((D r)->r.s("createdAt")).thenComparing(r->r.s("logId")))
+            .toList();
+        String actualHash=signature(rows);
+        if(rows.size()!=saved.n("count")||!actualHash.equals(saved.s("sha256")))return false;
+        if(objects!=null&&!saved.s("objectKey").isBlank()){
+            try{
+                D stored=Json.read(objects.get(saved.s("objectKey")));
+                if(!actualHash.equals(stored.s("sha256"))||rows.size()!=stored.n("count"))return false;
+            }catch(RuntimeException e){return false;}
+        }
+        return true;
+    }
     private void revoke(String family){
         for(D r:store.all("refresh"))if(r.s("family").equals(family)){
             store.save("refresh",r.s("key"),r.with("state","REVOKED"));

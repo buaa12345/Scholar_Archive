@@ -11,14 +11,19 @@ import static asap.Wire.*;
 
 final class Gateway{
     final Path site;final HttpClient http=HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(3)).build();
-    Gateway(Settings settings){site=settings.site().toAbsolutePath().normalize();}
+    final int portOffset;
+    Gateway(Settings settings){
+        site=settings.site().toAbsolutePath().normalize();
+        portOffset=Integer.parseInt(Settings.get("ASAP_PORT_OFFSET","0"));
+    }
     Response run(Request req){
         String path=req.path();
         try{
             if(path.equals("/healthz"))return Response.json(200,d("status","UP","role","GATEWAY","runtime","JAVA17"));
             if(path.startsWith("/api/")||path.startsWith("/demo/")||path.equals("/openapi.json")){
                 int port=switch(Contract.owner(path)){case SEARCH->4332;case CRAWL_CONTROL->4333;default->4331;};
-                var built=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path+(req.query()==null?"":"?"+req.query()))).timeout(Duration.ofSeconds(36));
+                long timeout=path.equals("/api/v1/admin/import-materials")?180:36;
+                var built=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+(port+portOffset)+path+(req.query()==null?"":"?"+req.query()))).timeout(Duration.ofSeconds(timeout));
                 for(String h:List.of("Authorization","Content-Type","Origin","Idempotency-Key","X-Trace-Id","Accept")){
                     if(!req.h(h).isEmpty())built.header(h,req.h(h));
                 }

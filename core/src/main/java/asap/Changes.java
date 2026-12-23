@@ -17,11 +17,10 @@ public final class Changes {
         return a;
     }
     private void authorized(String account,String scholar){
-        records.scholar(scholar);D p=records.portal(scholar);
-        if(p==null||!p.s("accountId").equals(account)||!p.s("bindingStatus").equals("CLAIMED"))throw ApiError.denied();
+        records.ownedPortal(account,scholar);
     }
     private void ownedRecord(String owner,D row){
-        if(row.rows("authors").stream().noneMatch(a->a.s("scholarId").equals(owner)))throw ApiError.denied();
+        if(!Records.hasAuthor(row,owner))throw ApiError.denied();
     }
     private Wire.Result create(Wire.Call c,boolean resubmit){
         return store.tx(()->{
@@ -37,11 +36,12 @@ public final class Changes {
                 target=original==null?c.body.s("achievementId"):original.s("achievementId"),
                 kind=original==null?c.body.s("achievementType"):original.s("achievementType");
             Long targetVersion=null;
+            D before=null;
             if(type.equals("CORRECTION")){
-                D row=records.achievement(target);ownedRecord(scholar,row);
+                before=records.achievement(target);ownedRecord(scholar,before);
                 targetVersion=resubmit?c.body.n("expectedAchievementVersion"):c.body.n("expectedVersion");
-                if(targetVersion!=row.n("version"))throw ApiError.of(40902,"The achievement changed. Refresh it first.");
-                kind=row.s("type");
+                if(targetVersion!=before.n("version"))throw ApiError.of(40902,"The achievement changed. Refresh it first.");
+                kind=before.s("type");
             }else if(!Records.TYPES.contains(kind))throw ApiError.of(40002,"Choose a record type.");
             D content=c.body.o("changeContent");
             if(type.equals("CREATE")&&(content.s("title").isBlank()||content.o(kind.toLowerCase(Locale.ROOT)).isEmpty()))
@@ -50,7 +50,8 @@ public final class Changes {
             D r=d("applicationId",id,"changeType",type,"achievementId",target.isBlank()?null:target,"scholarId",scholar,
                 "accountId",c.account(),"achievementType",kind,"changeContent",content,"statement",c.body.s("statement"),
                 "materialIds",files.stream().map(x->x.s("materialId")).toList(),"status","PENDING_REVIEW","submittedAt",time(),
-                "reviewSyncStatus","NONE","expectedAchievementVersion",targetVersion,"version",original==null?1:original.n("version")+1);
+                "reviewSyncStatus","NONE","expectedAchievementVersion",targetVersion,"version",original==null?1:original.n("version")+1,
+                "reviewBaseContent",before==null?null:Records.detail(before).select(content.keySet().toArray(String[]::new)));
             evidence.attach(files,id);store.save("changes",id,r);auth.audit(c,resubmit?"CHANGE_RESUBMIT":"CHANGE_CREATE","CHANGE_APPLICATION",id,"SUCCESS");
             return resubmit?ok(brief(r)):at(201,brief(r),"/api/v1/change-applications/"+id);
         });
@@ -58,6 +59,7 @@ public final class Changes {
     private Wire.Result review(Wire.Call c){
         return store.tx(()->{
             D row=require(c,true);
+            if(row.s("accountId").equals(c.account()))throw ApiError.denied();
             if(!row.s("status").equals("PENDING_REVIEW"))throw ApiError.conflict("The request is no longer awaiting review.");
             ApiError.version(row,c.body.n("expectedVersion"));
             String decision=c.body.s("decision"),comment=c.body.s("comment").strip();
@@ -66,9 +68,10 @@ public final class Changes {
             D next=row.with("status",st,"reviewSyncStatus",decision.equals("APPROVE")?"PENDING":"APPLIED","reviewComment",comment,
                 "reviewedAt",time(),"version",row.n("version")+1);
             store.save("changes",id,next);
-            store.save("changeReviews",rid,d("reviewId",rid,"applicationId",id,"decision",decision,"reviewerAccountId",c.account(),"comment",comment,"reviewedAt",time()));
+            store.save("changeReviews",rid,d("reviewId",rid,"applicationId",id,"decision",decision,"reviewerAccountId",c.account(),"comment",comment,
+                "reviewedAt",time(),"sequence",next.n("version")));
             if(decision.equals("APPROVE"))store.save("changeEvents",id,d("applicationId",id,"actor",c.account(),"version",next.n("version")));
-            else Records.notify(store,row.s("accountId"),"ACHIEVEMENT_REVIEWED","Record request "+st.toLowerCase(Locale.ROOT)+" (request "+id+")",null);
+            else Records.notify(store,row.s("accountId"),"ACHIEVEMENT_REVIEWED","Record request "+st.toLowerCase(Locale.ROOT)+" (request "+id+")",null,id);
             auth.audit(c,"CHANGE_REVIEW","CHANGE_APPLICATION",id,decision);
             D payload=brief(next).with("reviewId",rid,"decision",decision,"reviewSyncStatus",next.s("reviewSyncStatus"));
             return decision.equals("APPROVE")?at(202,payload,"/api/v1/change-applications/"+id):ok(payload);
@@ -88,38 +91,57 @@ public final class Changes {
                     var person=records.scholar(sid);
                     if(raw.rows("authors").isEmpty())raw.put("authors",List.of(d("scholarId",sid,"name",person.s("name"))));
                     else if(raw.rows("authors").stream().noneMatch(a->a.s("scholarId").equals(sid)))throw ApiError.denied();
-                    raw.put("source",d("name","Researcher submission","collectedAt",time()));
+                    raw.put("source",d("name","Researcher submission","collectedAt",time(),"recordUrl",raw.o("source").get("recordUrl")));
                 }else{
                     D before=records.achievement(target);ownedRecord(sid,before);
                     if(before.n("version")!=row.n("expectedAchievementVersion"))throw ApiError.of(40902,"The record changed after submission.");
-                    if(raw.containsKey("authors")&&raw.rows("authors").stream().noneMatch(a->a.s("scholarId").equals(sid)))throw ApiError.denied();
                 }
                 D result=records.publish(raw,target.isBlank()?null:target,event.s("actor"),null,"").record();
-                store.save("changes",id,row.with("achievementId",result.s("achievementId"),"reviewSyncStatus","APPLIED","status","APPLIED","version",row.n("version")+1));
-                Records.notify(store,row.s("accountId"),"ACHIEVEMENT_UPDATED","Record published: "+result.s("title")+" (request "+id+")",null);
+                if(!target.isBlank())records.protectReview(result.s("achievementId"),row.o("changeContent"));
+                store.save("changes",id,row.with("achievementId",result.s("achievementId"),"publishedVersion",result.n("version"),
+                    "reviewSyncStatus","APPLIED","status","APPLIED","version",row.n("version")+1));
+                Records.notify(store,row.s("accountId"),"ACHIEVEMENT_UPDATED","Record published: "+result.s("title")+" (request "+id+")",null,id);
             }catch(ApiError e){
                 if(e.status()>=500)throw e;
                 store.save("changes",id,row.with("status","RETURNED","reviewSyncStatus","FAILED","reviewComment",e.getMessage(),"version",row.n("version")+1));
+                Records.notify(store,row.s("accountId"),"ACHIEVEMENT_REVIEWED","Record request returned for changes",null,id);
             }
             store.delete("changeEvents",id);return true;
         });
+    }
+    private String indexStatus(D request){
+        long version=request.n("publishedVersion");
+        if(version==0)return "NONE";
+        String record=request.s("achievementId"),event=record+":"+version;
+        D acknowledged=store.find("indexAcks",record);
+        if(acknowledged!=null&&acknowledged.n("version")>=version)return "APPLIED";
+        if(store.find("indexEvents",event)!=null)return "PENDING";
+        return store.find("indexDead",event)!=null?"FAILED":"APPLIED";
     }
     Wire.Result run(Wire.Call c){
         return switch(c.op){
             case "createChangeApplication"->create(c,false);
             case "resubmitChangeApplication"->create(c,true);
             case "reviewChangeApplication"->review(c);
+            case "listMyChangeApplications"->ok(Records.page(store.all("changes").stream().filter(a->a.s("accountId").equals(c.account())&&
+                (c.q.s("scholarId").isBlank()||a.s("scholarId").equals(Records.scholarId(c.q.s("scholarId")))))
+                .sorted(Comparator.comparing((D a)->a.s("submittedAt")).reversed().thenComparing(a->a.s("applicationId")))
+                .map(a->brief(a).with("title",a.o("changeContent").s("title"),"reviewSyncStatus",a.s("reviewSyncStatus"))).toList(),c.q));
             case "getChangeApplication"->{
                 D x=require(c,true);
                 yield ok(brief(x).with("changeContent",x.o("changeContent"),"statement",x.s("statement"),"achievementType",x.s("achievementType"),
                     "materialIds",x.ids("materialIds"),"reviewComment",x.get("reviewComment"),"reviewedAt",x.get("reviewedAt"),
-                    "reviewSyncStatus",x.s("reviewSyncStatus"),"reviewHistory",store.all("changeReviews").stream().filter(i->i.s("applicationId").equals(x.s("applicationId"))).toList(),
+                    "reviewSyncStatus",x.s("reviewSyncStatus"),"indexSyncStatus",indexStatus(x),
+                    "reviewBaseContent",x.get("reviewBaseContent"),"expectedAchievementVersion",x.get("expectedAchievementVersion"),
+                    "materials",evidence.publishedMaterials(x.ids("materialIds")),
+                    "reviewHistory",store.all("changeReviews").stream().filter(i->i.s("applicationId").equals(x.s("applicationId")))
+                        .sorted(Comparator.comparingLong(i->i.n("sequence"))).toList(),
                     "allowedActions",Set.of("RETURNED","REJECTED").contains(x.s("status"))&&x.s("accountId").equals(c.account())?List.of("RESUBMIT"):List.of()));
             }
             case "listAdminChangeApplications"->ok(Records.page(store.all("changes").stream().filter(a->c.q.s("status").isBlank()||a.s("status").equals(c.q.s("status")))
                 .filter(a->c.q.s("changeType").isBlank()||a.s("changeType").equals(c.q.s("changeType")))
                 .filter(a->includes(a.s("applicationId")+" "+a.o("changeContent").s("title"),c.q.s("q"))).sorted(Comparator.comparing((D d)->d.s("submittedAt")).reversed())
-                .map(Changes::brief).toList(),c.q));
+                .map(a->brief(a).with("title",a.o("changeContent").s("title"),"reviewSyncStatus",a.s("reviewSyncStatus"))).toList(),c.q));
             case "listAuditLogs"->ok(Records.page(store.all("audit").stream().filter(a->List.of("actorAccountId","targetType","action","targetId","result").stream()
                 .allMatch(k->c.q.s(k).isBlank()||a.s(k).equals(c.q.s(k)))).sorted(Comparator.comparing((D a)->a.s("createdAt")).reversed()).toList(),c.q));
             default->throw ApiError.missing();

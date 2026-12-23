@@ -15,9 +15,22 @@
 | DEMO-009 | PUT `/api/v1/profile-drafts/mine` | 保存私有新门户草稿。输入姓名和用于核验的机构邮箱，可选职称、机构和领域。已存在的草稿需要版本校验，只允许在未送审或退回后修改。 |
 | DEMO-010 | POST `/api/v1/profile-drafts/{scholarId}/submit` | 草稿所有者提交已核验邮箱、机构证明或真实 OAuth 核验的 ORCID、授权勾选和草稿版本；退回重提还须提交申请版本。新档案不强制有代表作，不放宽既有门户认领的要求。初次 201、重提 200，需要幂等键。 |
 | DEMO-011 | GET `/api/v1/claims/{claimId}/new-profile` | 申请人和管理员查询此申请中的新档案资料；已有档案认领返回 `profile=null`。草稿不从公开门户或检索接口返回。 |
+| DEMO-012 | GET `/api/v1/profile-workspace/{scholarId}` | 已授权维护人读取简介与展示版本。已有门户首次读取的展示版本为 0。 |
+| DEMO-013 | PUT `/api/v1/profile-workspace/{scholarId}` | 已授权维护人提交 `biography` 与 `expectedVersion`。版本不一致返回 `40902`。 |
+| DEMO-014 | GET `/api/v1/profile-workspace/{scholarId}/achievements` | 已授权维护人分页读取本人所有已公开成果，包含门户内隐藏的记录和 `hiddenOnProfile`。 |
+| DEMO-015 | PUT `/api/v1/profile-workspace/{scholarId}/achievements/{achievementId}` | 已授权维护人提交 `hiddenOnProfile` 与 `expectedVersion`。变更只作用于本人门户的成果列表和计数，公开详情、检索及统计继续使用正式成果。 |
+| DEMO-016 | GET `/api/v1/change-applications/mine` | 科研人员分页查询本人提交的成果变更申请，可按 `scholarId` 过滤。 |
+| DEMO-017 | GET `/api/v1/profile-workspace` | 科研人员查询仍拥有有效维护权的公开门户。 |
+| DEMO-018 | GET `/api/v1/claims/{claimId}/resubmission-evidence` | 退回申请的原申请人读取可复用的邮箱及 ORCID 核验证明引用。邮箱与当前档案匹配时可沿用，草稿邮箱变化时须重新验证。 |
+| DEMO-019 | GET `/api/v1/admin/index-reconciliation` | 管理员查询最近一次正式库与索引对账及修复进度。 |
+| DEMO-020 | POST `/api/v1/admin/index-reconciliation` | 管理员提交一次异步双向对账，返回 202，同一运行只接受一个活动请求。需要幂等键。 |
+| DEMO-021 | GET `/api/v1/admin/achievement-sources/{achievementId}` | 管理员查看成果当前来源关联及历史记录，包括许可、原始引用、内容摘要和处理规则版本。 |
+
+API-001 兼容扩展接受重复的 `sources` 参数，按公开来源名称精确匹配。同一维度多值取并集，和其他维度取交集。检索返回 `facets.authors` 和 `facets.sources`，含当前查询范围内的分桶计数。
 
 - 时间和版本：事务内登记控制状态；过期版本返回 `40902`，冲突状态返回 `40901`。相同幂等键重放原结果，不重复入库或授权。
-- 采集水位：键为数据源、规范化后的类型/年份闭区间/去重排序后的领域 ID。仅在治理和索引确认后推进；达到演示上限不会用任务结束时间越过未处理记录。公开 API 重查至多 3 条样本，以内容摘要识别版本；同一来源的旧版本不能覆盖已知新版本。不宣称全库追踪 OpenAlex 或 DBLP 的历史变更。模板可用 `updatedAt` 验证增量与补采。
+- 采集水位按数据源、规范化范围及线上查询保存。治理和索引确认后推进，遇到上游额度上限或阻塞性隔离时保留上次水位。同来源的旧版本不会覆盖新版本。模板用 `updatedAt` 进行版本核对。
+- API-047 接收 JSON、CSV、XLSX 和 XML。响应回传原件 SHA-256、格式、行数与批次数。DEMO-002 增加 `LINK`、`KEEP_SEPARATE` 与 `SPLIT`，保留纠错和排除操作。检索与基本统计可传 `dataScope=ALL|REAL|SIMULATED`。
 - 学者标识：数据库中的 `scholarId` 是与姓名无关的 UUID 主键，`orcid` 是可空的唯一外部标识。ORCID 统一为 HTTPS URI 存储并校验校验位；现有 API 的公开 DTO 仍使用带连字符的 iD。检索只能匹配已公开的 ORCID；检索本身不代表身份认证，不公开邮箱、令牌或私有 ORCID 证明。旧 demo 记录在一次事务中迁移并保留之前的链接兼容性。
 - 注册只开通提交申请所需的账户。注册姓名是自报信息，注册邮箱仅用于登录，不视为已核验机构邮箱。认领仍按表 17、API-021 和 API-029 提交证明、经过管理员审核；管理员账号不开放自助注册。注册后先登录，再返回原来选择的学者档案。
 - 新门户遵循 SRS“为认证通过的科研人员建立个人门户”。找不到学者档案时，新申请走私有草稿和同一个管理审核队列；审核检查邮箱和身份凭证，通过时在同一事务公开档案并绑定门户。已核验邮箱指向已有公开档案时改走认领，不创建第二份；姓名相同不作为合并或拦截依据。新门户发布后可另行提交成果新增申请。

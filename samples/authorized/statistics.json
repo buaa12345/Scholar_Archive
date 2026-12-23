@@ -1,0 +1,268 @@
+{
+  "records": [
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-bridge",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice archive atlas",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        },
+        {
+          "scholarId": "S-HU",
+          "name": "Hu Ning"
+        }
+      ],
+      "institutions": [
+        "I001",
+        "I002"
+      ],
+      "fields": [
+        "F0812",
+        "F0830"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-bridge",
+        "publicationYear": 2012,
+        "citationCount": 12,
+        "keywords": [
+          "Signal Lattice",
+          "signal lattice",
+          "Graph Atlas"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-bridge"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-method",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice archive atlas methods",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        }
+      ],
+      "institutions": [
+        "I001"
+      ],
+      "fields": [
+        "F0812"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-method",
+        "publicationYear": 2012,
+        "citationCount": 5,
+        "keywords": [
+          "Signal Lattice",
+          "Graph Atlas"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-method"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-survey",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Watershed sediment survey",
+      "authors": [
+        {
+          "scholarId": "S-HU",
+          "name": "Hu Ning"
+        }
+      ],
+      "institutions": [
+        "I002"
+      ],
+      "fields": [
+        "F0830"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-survey",
+        "publicationYear": 2012,
+        "citationCount": 2,
+        "keywords": [
+          "Watershed"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-survey"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-prev1",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice window observations",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        }
+      ],
+      "institutions": [
+        "I001"
+      ],
+      "fields": [
+        "F0812"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-prev1",
+        "publicationYear": 2013,
+        "citationCount": 4,
+        "keywords": [
+          "Signal Lattice"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-prev1"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-prev2",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice window benchmarks",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        }
+      ],
+      "institutions": [
+        "I001"
+      ],
+      "fields": [
+        "F0812"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-prev2",
+        "publicationYear": 2013,
+        "citationCount": 3,
+        "keywords": [
+          "Signal Lattice"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-prev2"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-now1",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice window model",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        },
+        {
+          "scholarId": "S-HU",
+          "name": "Hu Ning"
+        }
+      ],
+      "institutions": [
+        "I001",
+        "I002"
+      ],
+      "fields": [
+        "F0812",
+        "F0830"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-now1",
+        "publicationYear": 2014,
+        "citationCount": 8,
+        "keywords": [
+          "Signal Lattice",
+          "Graph Atlas"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-now1"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-now2",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice window analysis",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        }
+      ],
+      "institutions": [
+        "I001"
+      ],
+      "fields": [
+        "F0812"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-now2",
+        "publicationYear": 2014,
+        "citationCount": 4,
+        "keywords": [
+          "Signal Lattice"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-now2"
+      }
+    },
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "stats-now3",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Signal lattice window replication",
+      "authors": [
+        {
+          "scholarId": "S-LIN",
+          "name": "Lin Wei"
+        }
+      ],
+      "institutions": [
+        "I001"
+      ],
+      "fields": [
+        "F0812"
+      ],
+      "paper": {
+        "doi": "10.4242/demo-stats-now3",
+        "publicationYear": 2014,
+        "citationCount": 5,
+        "keywords": [
+          "Signal Lattice"
+        ]
+      },
+      "source": {
+        "name": "Analytics teaching extract",
+        "recordUrl": "https://example.org/papers/stats-now3"
+      }
+    }
+  ]
+}

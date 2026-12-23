@@ -1,10 +1,12 @@
-param([string]$MysqlBin='D:/MySQL/MySQL Server 8.0/bin',[string]$Scratch,[ValidateRange(1024,65535)][int]$Port=4337)
+param([string]$MysqlBin='D:/MySQL/MySQL Server 8.0/bin',[string]$Scratch,[ValidateRange(1024,65535)][int]$Port=4337,
+  [ValidateRange(0,60000)][int]$PortOffset=0,[string]$BuildDirectory='.runtime')
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $mysql=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysql.exe')).Path
 $mysqld=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysqld.exe')).Path
 $base=(Split-Path (Split-Path $mysqld -Parent) -Parent)
 if(!$Scratch){$Scratch=Join-Path $PWD.Path '.runtime'}
+$Scratch=[IO.Path]::GetFullPath($Scratch,$PWD.Path)
 $runtime=Join-Path $Scratch ('mysql-test-'+[Guid]::NewGuid().ToString('n'))
 [IO.Directory]::CreateDirectory($runtime)|Out-Null
 $dir=Join-Path $runtime 'data'; $init=Join-Path $runtime 'bootstrap.sql'
@@ -49,7 +51,7 @@ try{
     Write-Output 'PASS native MySQL schema and manual-source migration SQL (not Flyway execution).'
     $env:ASAP_DB_URL="jdbc:mysql://127.0.0.1:${Port}/asap_test?sslMode=DISABLED&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
     $env:ASAP_DB_USER='asap_demo';$env:ASAP_DB_PASSWORD=$dbpass
-    & (Join-Path $PSScriptRoot 'local.ps1') -Test -UseMySql
+    & (Join-Path $PSScriptRoot 'local.ps1') -Test -UseMySql -PortOffset $PortOffset -BuildDirectory $BuildDirectory
 }finally{
     if($ready){try{& $mysql @clientArgs --execute='SHUTDOWN' 2>$null | Out-Null; if($p){$p.WaitForExit(4500)|Out-Null}}catch{}}
     if($p -and !$p.HasExited){try{$p.Kill($true);$p.WaitForExit(5000)|Out-Null}catch{}}

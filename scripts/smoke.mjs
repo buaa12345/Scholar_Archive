@@ -4,7 +4,8 @@ import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {setTimeout as wait} from 'node:timers/promises'
 
-const origin='http://127.0.0.1:4320'
+const origin=process.env.ASAP_ORIGIN??'http://127.0.0.1:4320'
+const portOffset=Number(process.env.ASAP_PORT_OFFSET??0)
 async function request(path,{method='GET',token,body,key,code=200,appCode}={}){
   const url=origin+'/api/v1'+path
   const response=await fetch(url,{method,headers:{...(token?{Authorization:'Bearer '+token}:{}),
@@ -24,12 +25,16 @@ async function eventually(probe,until,limit=18000) {
   assert.fail('State did not converge')
 }
 for(const [port,role] of [[4320,'GATEWAY'],[4331,'ONLINE'],[4332,'SEARCH'],[4333,'CRAWL_CONTROL'],[4334,'CRAWL_EXECUTOR'],[4335,'DATA_EXECUTOR']]){
-  const h=await fetch('http://127.0.0.1:'+port+'/healthz').then(r=>r.json())
+  const h=await fetch('http://127.0.0.1:'+(port+portOffset)+'/healthz').then(r=>r.json())
   assert.equal(h.role,role);assert.equal(h.runtime,'JAVA17')
 }
 const before=await request('/search/achievements?types=PAPER&page=1&pageSize=1')
 assert.equal(before.list.length,1);assert.equal(before.total,2)
 assert.ok(before.facets.types.some(v=>v.key==='PAPER'))
+assert.ok(before.facets.authors.length&&before.facets.sources.length)
+const source=encodeURIComponent(before.list[0].source.name)
+assert.equal((await request('/search/achievements?types=PAPER&types=PATENT&sources='+source)).total,3)
+assert.equal((await request('/search/achievements?types=PAPER&sources=Unavailable+collection')).total,0)
 assert.equal((await request('/scholars?q=Lin')).total,2)
 const solo=(await request('/scholars?q=Hu+Ning')).list[0]
 assert.ok(solo.scholarId);assert.equal((await request('/achievements/A-KG-01')).type,'PAPER')
@@ -37,6 +42,7 @@ assert.ok((await request('/stats/overview')).achievementCount>=5)
 console.log('PASS public search, pagination, scholar directory, stats; requests routed to separate Java services')
 
 const admin=(await post('/auth/login',{username:'admin',password:'AdminDemo!24'})).accessToken
+const reviewer=(await post('/auth/login',{username:'reviewer',password:'ReviewDemo!24'})).accessToken
 const signed=await post('/auth/register',{username:'fresh.scholar',password:'FixturePass!42',realName:'Demo New Researcher'},undefined,201)
 assert.deepEqual(signed.roles,['SCHOLAR'])
 const researcher=(await post('/auth/login',{username:'fresh.scholar',password:'FixturePass!42'})).accessToken
@@ -59,8 +65,12 @@ const submitted=await post('/profile-drafts/'+sid+'/submit',form,researcher,201,
 assert.equal(submitted.status,'PENDING_REVIEW')
 assert.deepEqual(await post('/profile-drafts/'+sid+'/submit',form,researcher,201,idem),submitted)
 await request('/scholars/'+sid,{code:404,appCode:40401})
-const approval=await post('/admin/claims/'+submitted.claimId+'/review',{decision:'APPROVE',expectedVersion:submitted.version,checkedItems:['EMAIL','IDENTITY']},admin)
-assert.equal(approval.status,'APPROVED')
+const approvals=await Promise.all([admin,reviewer].map(token=>fetch(origin+'/api/v1/admin/claims/'+submitted.claimId+'/review',{
+  method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','Idempotency-Key':randomUUID()},
+  body:JSON.stringify({decision:'APPROVE',expectedVersion:submitted.version,checkedItems:['EMAIL','IDENTITY']}),
+})))
+assert.deepEqual(approvals.map(reply=>reply.status).sort(),[200,409])
+assert.equal((await request('/claims/'+submitted.claimId,{token:researcher})).status,'APPROVED')
 assert.equal((await request('/scholars/'+sid,{token:researcher})).viewerContext.canManage,true)
 const change=await post('/change-applications',{changeType:'CREATE',achievementType:'PAPER',scholarId:sid,changeContent:{
   title:'Plan C publication check',paper:{publicationYear:2024,doi:'',journalOrConference:'Local demo'}}},researcher,201)
@@ -69,7 +79,55 @@ assert.equal(accepted.reviewSyncStatus,'PENDING')
 const publication=await eventually(()=>request('/change-applications/'+change.applicationId,{token:researcher}),r=>r.status==='APPLIED')
 assert.ok(publication.achievementId)
 await eventually(()=>request('/search/achievements?q=publication+check'),r=>r.total===1)
+assert.ok((await request('/scholars/'+sid+'/achievements')).list.some(item=>item.achievementId===publication.achievementId))
+assert.ok((await request('/notifications',{token:researcher})).list.some(item=>
+  item.changeApplicationId===change.applicationId&&item.type==='ACHIEVEMENT_UPDATED'))
 console.log('PASS JWT/RBAC across JVMs, researcher registration, private draft, verified claim, review and asynchronous publication')
+
+const workspace='/profile-workspace/'+sid
+const profile=await request(workspace,{token:researcher})
+const blueprint=await put(workspace,{biography:'Academic archive biography',expectedVersion:profile.version},researcher)
+await put(workspace,{biography:'An older version',expectedVersion:profile.version},researcher,409,randomUUID(),40902)
+await request(workspace,{code:401,appCode:40101})
+assert.equal((await request('/scholars/'+sid)).biography,'Academic archive biography')
+assert.deepEqual((await request('/profile-workspace',{token:researcher})).list.map(v=>v.scholarId),[sid])
+const rival=(await post('/auth/login',{username:'researcher2',password:'ScholarTwo!24'})).accessToken
+await request(workspace,{token:rival,code:403,appCode:40301})
+const publishedId=publication.achievementId
+const totalBefore=(await request('/stats/overview')).achievementCount
+await put(workspace+'/achievements/'+publishedId,{hiddenOnProfile:true,expectedVersion:blueprint.version},researcher)
+assert.equal((await request('/scholars/'+sid+'/achievements')).total,0)
+assert.equal((await request(workspace+'/achievements',{token:researcher})).list[0].hiddenOnProfile,true)
+assert.equal((await request('/stats/overview')).achievementCount,totalBefore)
+assert.equal((await request('/search/achievements?q=publication+check')).total,1)
+const mutable=(await request('/achievements/'+publishedId))
+const correctedTitle='Plan C verified catalogue correction'
+const correction=await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,
+  expectedVersion:mutable.version,changeContent:{title:correctedTitle,paper:{doi:'10.4321/archive-fixture'}}},researcher,201)
+await request('/change-applications/'+correction.applicationId,{token:rival,code:404,appCode:40401})
+assert.equal((await request('/achievements/'+publishedId)).title,mutable.title)
+await post('/admin/change-applications/'+correction.applicationId+'/review',{decision:'RETURN',expectedVersion:correction.version,comment:'Confirm the source.'},admin)
+const returned=await request('/change-applications/'+correction.applicationId,{token:researcher})
+const revised=await put('/change-applications/'+returned.applicationId,{expectedVersion:returned.version,expectedAchievementVersion:mutable.version,
+  changeContent:returned.changeContent,statement:'Verified against the source metadata.'},researcher)
+await post('/admin/change-applications/'+correction.applicationId+'/review',{decision:'APPROVE',expectedVersion:revised.version},reviewer,202)
+await eventually(()=>request('/change-applications/'+correction.applicationId,{token:researcher}),r=>r.status==='APPLIED')
+const corrected=await request('/achievements/'+publishedId)
+assert.equal(corrected.paper.doi,'10.4321/archive-fixture')
+assert.equal(corrected.paper.journalOrConference,mutable.paper.journalOrConference)
+assert.ok(corrected.version>mutable.version)
+assert.equal((await request('/change-applications/mine?scholarId='+sid,{token:researcher})).total,2)
+assert.ok((await request('/notifications',{token:researcher})).list.some(v=>v.changeApplicationId===correction.applicationId&&v.type==='ACHIEVEMENT_UPDATED'))
+assert.equal((await request('/scholars/'+sid+'/achievements')).total,0)
+const afterReview=await request(workspace,{token:researcher})
+await put(workspace+'/achievements/'+publishedId,{hiddenOnProfile:false,expectedVersion:afterReview.version},researcher)
+const portalRecord=(await request('/scholars/'+sid+'/achievements')).list.find(v=>v.achievementId===publishedId)
+assert.equal(portalRecord?.title,correctedTitle)
+const searchQuery=new URLSearchParams({q:'verified catalogue correction',types:'PAPER',authorIds:sid})
+await eventually(()=>request('/search/achievements?'+searchQuery),r=>r.list.some(v=>v.achievementId===publishedId&&v.title===correctedTitle))
+assert.equal((await request('/search/achievements?q=publication+check&authorIds='+sid)).total,0)
+console.log('PASS concurrent review, private workspace, optimistic version, profile-only hiding, correction resubmission and notifications')
+console.log('PASS delivery flow: verified profile approval, creation/correction, publication notifications, portal and search revisions')
 
 const template=new FormData();template.set('sourceId','DS-TEMPLATE')
 template.set('file',new File([await readFile(new URL('../samples/harvest.json',import.meta.url))],'harvest.json',{type:'application/json'}))

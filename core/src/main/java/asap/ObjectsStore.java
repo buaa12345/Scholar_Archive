@@ -6,6 +6,7 @@ import java.io.IOException;
 public interface ObjectsStore extends AutoCloseable {
     void put(String key,byte[] content,String media);
     byte[] get(String key);
+    default void delete(String key){}
     @Override default void close(){}
     static ObjectsStore local(Settings s){
         if(!s.blobMode().equals("file"))throw new IllegalArgumentException("OBS requires the Spring Boot artifact");
@@ -23,6 +24,10 @@ public interface ObjectsStore extends AutoCloseable {
         @Override public byte[] get(String key){
             validate(key);try{return Files.readAllBytes(dir.resolve(key));}
             catch(NoSuchFileException e){throw ApiError.missing();}catch(IOException e){throw ApiError.unavailable();}
+        }
+        @Override public void delete(String key){
+            validate(key);try{Files.deleteIfExists(dir.resolve(key));}
+            catch(IOException e){throw ApiError.unavailable();}
         }
     }
 }

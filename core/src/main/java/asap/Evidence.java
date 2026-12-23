@@ -114,8 +114,45 @@ public final class Evidence {
         if(!ticket.matches("[A-Za-z0-9_-]{20,100}"))throw ApiError.missing();
         D granted=store.require("materialAccess",sha(ticket));if(granted.n("expires")<=Auth.epoch())throw ApiError.missing();
         D file=store.require("material",granted.s("materialId"));
+        if(file.s("status").equals("PURGED")||file.s("objectKey").isBlank())throw ApiError.missing();
         return Wire.Response.raw(200,"application/octet-stream",objects.get(file.s("objectKey")))
             .add(Map.of("Content-Disposition","attachment; filename*=UTF-8''"+enc(file.s("fileName")).replace("+","%20"),"Cache-Control","no-store"));
+    }
+    /**
+     * AC-S04 retention cleanup: purges private evidence binaries closed > retentionDays (default 180)
+     * while preserving anonymized review outcomes and metadata.
+     */
+    public int cleanupExpiredMaterials(long nowEpoch,long retentionDays){
+        long cutoffMs=(nowEpoch-Math.max(1,retentionDays)*86400L)*1000L;
+        int purged=0;
+        for(D m:store.all("material")){
+            if(m.s("status").equals("PURGED"))continue;
+            String attached=m.s("attachedTo");
+            long closedMs;
+            if(attached.isBlank()){
+                closedMs=Governance.sourceTime(d("updatedAt",m.s("uploadedAt")));
+            }else{
+                D parent=store.find("claims",attached);
+                if(parent==null)parent=store.find("changes",attached);
+                if(parent==null)continue;
+                if(!Set.of("APPROVED","REJECTED","APPLIED").contains(parent.s("status")))continue;
+                closedMs=Governance.sourceTime(d("updatedAt",parent.s("reviewedAt",parent.s("updatedAt"))));
+            }
+            if(closedMs<=0||closedMs>cutoffMs)continue;
+            String key=m.s("objectKey");
+            if(!key.isBlank())objects.delete(key);
+            String mid=m.s("materialId");
+            store.tx(()->{
+                D current=store.find("material",mid);
+                if(current==null||current.s("status").equals("PURGED"))return null;
+                store.save("material",mid,current.with("status","PURGED","objectKey",null,"purgedAt",time(nowEpoch*1000)));
+                for(D tok:store.all("materialAccess"))if(tok.s("materialId").equals(mid))store.delete("materialAccess",tok.s("tokenHash",""));
+                auth.auditSystem("MATERIAL_RETENTION_PURGE","CLAIM_MATERIAL",mid,"SUCCESS");
+                return null;
+            });
+            purged++;
+        }
+        return purged;
     }
     Wire.Result run(Wire.Call c){
         return switch(c.op){
@@ -135,8 +172,9 @@ public final class Evidence {
             case "getClaimMaterialAccess"->{
                 var file=store.require("material",c.p.s("materialId"));
                 if(!c.account().equals(file.s("accountId"))&&!(c.admin()&&!file.s("attachedTo").isBlank()))throw ApiError.missing();
-                String token=Auth.secret(24);long expires=Auth.epoch()+180;
-                store.save("materialAccess",sha(token),d("materialId",file.s("materialId"),"expires",expires));
+                if(file.s("status").equals("PURGED")||file.s("objectKey").isBlank())throw ApiError.missing();
+                String token=Auth.secret(24),hash=sha(token);long expires=Auth.epoch()+180;
+                store.save("materialAccess",hash,d("tokenHash",hash,"materialId",file.s("materialId"),"expires",expires));
                 yield ok(d("url","/demo/materials/"+token,"expiresAt",time(expires*1000)));
             }
             case "createEmailVerification"->{

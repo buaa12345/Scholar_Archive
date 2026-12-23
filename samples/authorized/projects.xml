@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<records>
+  <record>
+    <sourceIdentifier>fixture-project-1</sourceIdentifier>
+    <type>PROJECT</type>
+    <title>Aurora checkpoint project</title>
+    <isSimulated>true</isSimulated>
+    <updatedAt>2026-11-25T09:00:00Z</updatedAt>
+    <authors><author><name>Fixture Project Lead</name><contributorRole>PROJECT_LEADER</contributorRole></author></authors>
+    <institutions><institution>I001</institution></institutions>
+    <fields><field>F0812</field></fields>
+    <project>
+      <projectNumber>FUND-2024-1</projectNumber>
+      <fundingSource>Course Research Fund</fundingSource>
+      <startDate>2024-01</startDate>
+      <endDate>2026-12</endDate>
+    </project>
+  </record>
+</records>

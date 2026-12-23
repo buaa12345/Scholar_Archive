@@ -135,7 +135,7 @@
       ],
       "enabled": true,
       "whitelistStatus": "APPROVED",
-      "licenseSummary": "OpenAlex 元数据：CC0；只读取一页公开论文题录，不请求全文或外部个人数据。",
+      "licenseSummary": "OpenAlex public metadata. Bounded queries follow the approved API, credential and plan limits.",
       "adapter": "openalex"
     },
     {
@@ -163,6 +163,66 @@
       "enabled": true,
       "whitelistStatus": "APPROVED",
       "licenseSummary": "仅导入公开、授权或课程模拟的元数据；由管理员确认。",
+      "adapter": "template"
+    },
+    {
+      "sourceId": "DS-OPENALEX-FILE",
+      "name": "Authorized OpenAlex snapshot extract",
+      "accessMode": "MANUAL_TEMPLATE",
+      "supportedTypes": [
+        "PAPER"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "Only public or explicitly authorized metadata may be imported by an administrator.",
+      "adapter": "template"
+    },
+    {
+      "sourceId": "DS-DBLP-FILE",
+      "name": "Authorized DBLP publication extract",
+      "accessMode": "MANUAL_TEMPLATE",
+      "supportedTypes": [
+        "PAPER"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "Only public or explicitly authorized metadata may be imported by an administrator.",
+      "adapter": "template"
+    },
+    {
+      "sourceId": "DS-PATENT-FILE",
+      "name": "Authorized patent metadata",
+      "accessMode": "MANUAL_TEMPLATE",
+      "supportedTypes": [
+        "PATENT"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "Only public or explicitly authorized metadata may be imported by an administrator.",
+      "adapter": "template"
+    },
+    {
+      "sourceId": "DS-PROJECT-FILE",
+      "name": "Authorized research project metadata",
+      "accessMode": "MANUAL_TEMPLATE",
+      "supportedTypes": [
+        "PROJECT"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "Only public or explicitly authorized metadata may be imported by an administrator.",
+      "adapter": "template"
+    },
+    {
+      "sourceId": "DS-AWARD-FILE",
+      "name": "Authorized award metadata",
+      "accessMode": "MANUAL_TEMPLATE",
+      "supportedTypes": [
+        "AWARD"
+      ],
+      "enabled": true,
+      "whitelistStatus": "APPROVED",
+      "licenseSummary": "Only public or explicitly authorized metadata may be imported by an administrator.",
       "adapter": "template"
     }
   ],

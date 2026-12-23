@@ -1,81 +1,212 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
-import {useRoute,useRouter,RouterLink} from 'vue-router'
-import {api,qs,reference,referenceNames} from './api'
-import type {RecordItem,SearchPage} from './api'
+import {computed, ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
+import {api, qs, referenceName, referenceNames} from './api'
+import type {Bucket, Page, Researcher, SearchPage} from './api'
+import {catalogOptions, recordTypes, sourceLabel, typeLabel} from './catalog'
+import {message} from './workflow'
+
 const route=useRoute(),router=useRouter()
-const keyword=ref(''),type=ref(''),sort=ref('relevance')
-const page=ref<SearchPage|null>(null),record=ref<RecordItem|null>(null),stats=ref<Record<string,number>|null>(null),related=ref<RecordItem[]>([])
-const status=ref(''),busy=ref(false)
-const titles={PAPER:'Paper',PATENT:'Patent',PROJECT:'Research project',AWARD:'Award'} as Record<string,string>
-const title=computed(()=>route.path==='/stats'?'Research Statistics':record.value?.title??'Search')
-function queryPage(p=1){return '/search'+qs({q:keyword.value,types:type.value,sort:sort.value,page:p,pageSize:10})}
-async function submit(){await router.push(queryPage())}
-watch(()=>route.fullPath,async(_url,_prev,onCleanup)=>{
-  const ctl=new AbortController();onCleanup(()=>ctl.abort());const options={signal:ctl.signal}
-  busy.value=true;status.value='';record.value=null;stats.value=null;page.value=null;related.value=[]
+const page=ref<SearchPage|null>(null),busy=ref(false),error=ref(''),filterError=ref(''),revision=ref(0)
+const keyword=ref(''),authorName=ref(''),authorLookup=ref(''),institutionLookup=ref('')
+const yearFrom=ref(''),yearTo=ref(''),sort=ref('relevance'),size=ref('20')
+const dataScope=ref('ALL')
+const fieldBucket=ref(''),coauthorIds=ref<string[]>([])
+const groups=[['types','Record type','types'],['institutionIds','Institutions','institutions'],['fieldIds','Research fields','fields'],
+  ['authorIds','Authors','authors'],['sources','Sources','sources']] as const
+type Group=typeof groups[number][0]
+const selected=ref<Record<Group,string[]>>({types:[],institutionIds:[],fieldIds:[],authorIds:[],sources:[]})
+const labels=ref<Record<string,string>>({})
+const institutionChoices=ref<{value:string;label:string}[]>([]),fieldChoices=ref<{value:string;label:string}[]>([])
+const authorChoices=ref<Researcher[]>([])
+const showSuggestions=ref(false)
+const suggestions=ref<{text:string;kind:string;resourceId?:string|null}[]>([])
+
+const value=(key:string)=>String(route.query[key]??'')
+function list(key:string){const item=route.query[key];return (Array.isArray(item)?item:[item]).filter((x):x is string=>typeof x==='string')}
+function queryPage(p=1){
+  return '/search'+qs({q:keyword.value.trim(),...selected.value,authorName:authorName.value.trim(),
+    fieldBucket:fieldBucket.value,coauthorIds:coauthorIds.value,
+    yearFrom:yearFrom.value,yearTo:yearTo.value,dataScope:dataScope.value==='ALL'?'':dataScope.value,sort:sort.value,page:p,pageSize:size.value})
+}
+function submit(){
+  if(yearFrom.value&&yearTo.value&&Number(yearFrom.value)>Number(yearTo.value)){
+    filterError.value='The start year must not be later than the end year.';return
+  }
+  filterError.value='';showSuggestions.value=false
+  router.push(queryPage())
+}
+function choose(key:Group,id:string,name:string){
+  const entries=selected.value[key]
+  if(!entries.includes(id)&&entries.length>=20){filterError.value='Select at most 20 values in a filter.';return}
+  labels.value[`${key}:${id}`]=name
+  selected.value[key]=entries.includes(id)?entries.filter(value=>value!==id):[...entries,id]
+  submit()
+}
+const facetLabel=(key:Group,id:string)=>key==='types'?typeLabel(id):key==='sources'?sourceLabel(id):labels.value[`${key}:${id}`]??id
+const chips=computed(()=>groups.flatMap(([key])=>selected.value[key].map(id=>({key,id,label:facetLabel(key,id)}))))
+function options(key:Group,facet:string){
+  const results=new Map<string,Omit<Bucket,'count'>&{count?:number}>((page.value?.facets?.[facet]??[]).map(entry=>[entry.key,entry]))
+  const all=key==='types'?Object.entries(recordTypes).map(([value,label])=>({value,label})):
+    key==='fieldIds'?fieldChoices.value:key==='institutionIds'?institutionChoices.value:
+    key==='authorIds'?authorChoices.value.map(a=>({value:a.scholarId,label:`${a.name} · ${referenceNames(a.institutions)}`})):[]
+  for(const item of all){
+    const existing=results.get(item.value)
+    results.set(item.value,{key:item.value,label:item.label,count:existing?.count})
+  }
+  for(const id of selected.value[key])if(!results.has(id))results.set(id,{key:id,label:facetLabel(key,id)})
+  const found=[...results.values()]
+  return key==='institutionIds'&&institutionLookup.value.trim()?found.filter(x=>x.label.toLowerCase().includes(institutionLookup.value.trim().toLowerCase())||selected.value[key].includes(x.key)):found
+}
+
+watch(()=>[route.fullPath,revision.value],async(_path,_old,onCleanup)=>{
+  const ctl=new AbortController();onCleanup(()=>ctl.abort())
+  keyword.value=value('q');authorName.value=value('authorName');yearFrom.value=value('yearFrom');yearTo.value=value('yearTo')
+  sort.value=value('sort')||'relevance';size.value=value('pageSize')||'20'
+  dataScope.value=value('dataScope')||'ALL'
+  fieldBucket.value=value('fieldBucket');coauthorIds.value=list('coauthorIds')
+  for(const [key] of groups)selected.value[key]=list(key)
+  busy.value=true;error.value='';filterError.value=''
   try{
-    if(route.path==='/stats'){const data=await api<Record<string,number>>('/stats/overview',options);if(!ctl.signal.aborted)stats.value=data}
-    else if(route.params.id){
-      const id=encodeURIComponent(String(route.params.id))
-      const [found,rec]=await Promise.all([api<RecordItem>('/achievements/'+id,options),api<{items:RecordItem[]}>('/achievements/'+id+'/related',options)])
-      if(!ctl.signal.aborted){record.value=found;related.value=rec.items}
-    }else{
-      keyword.value=String(route.query.q??'');type.value=String(route.query.types??'');sort.value=String(route.query.sort??'relevance')
-      const data=await api<SearchPage>('/search/achievements'+qs({q:keyword.value,types:type.value,sort:sort.value,page:route.query.page??1,pageSize:10}),options)
-      if(!ctl.signal.aborted)page.value=data
-    }
-  }catch(e){if(!ctl.signal.aborted)status.value=e instanceof Error?e.message:'Unable to load.'}
+    const found=await api<SearchPage>('/search/achievements'+queryPage(Number(value('page')||1)).slice('/search'.length),{signal:ctl.signal})
+    if(ctl.signal.aborted)return
+    for(const [key,,facet] of groups)for(const entry of found.facets?.[facet]??[])labels.value[`${key}:${entry.key}`]=entry.label
+    page.value=found
+  }catch(e){if(!ctl.signal.aborted)error.value=message(e)}
   finally{if(!ctl.signal.aborted)busy.value=false}
 },{immediate:true})
-const counts=[['achievementCount','Published records'],['scholarCount','Researchers'],['institutionCount','Institutions'],['paperCitationCount','Paper citations']]
-function safe(u?:string|null){try{if(!u)return null;const r=new URL(u);return r.protocol==='https:'?r.href:null}catch{return null}}
+
+catalogOptions().then(({fields,institutions})=>{
+  fieldChoices.value=fields
+  institutionChoices.value=institutions.map(i=>({value:i.institutionId??'',label:referenceName(i)}))
+  for(const [group,items] of [['fieldIds',fieldChoices.value],['institutionIds',institutionChoices.value]] as const){
+    for(const item of items)labels.value[`${group}:${item.value}`]=item.label.trim()
+  }
+}).catch(e=>{filterError.value=message(e)})
+
+watch(institutionLookup,(term,_old,onCleanup)=>{
+  if(!term.trim())return
+  const ctl=new AbortController()
+  const timer=setTimeout(async()=>{
+    try{
+      const {list}=await api<Page<{institutionId:string;name:string}>>('/institutions'+qs({q:term.trim(),pageSize:30}),{signal:ctl.signal})
+      if(ctl.signal.aborted)return
+      const choices=new Map(institutionChoices.value.map(item=>[item.value,item]))
+      for(const item of list)choices.set(item.institutionId,{value:item.institutionId,label:referenceName(item)})
+      institutionChoices.value=[...choices.values()]
+    }catch(e){if(!ctl.signal.aborted)filterError.value=message(e)}
+  },250)
+  onCleanup(()=>{clearTimeout(timer);ctl.abort()})
+})
+watch(authorLookup,(term,_old,onCleanup)=>{
+  authorChoices.value=[]
+  if(!term.trim())return
+  const ctl=new AbortController()
+  const timer=setTimeout(async()=>{
+    try{
+      const result=await api<Page<Researcher>>('/scholars'+qs({q:term.trim(),pageSize:15}),{signal:ctl.signal})
+      if(!ctl.signal.aborted)authorChoices.value=result.list
+    }catch(e){if(!ctl.signal.aborted)filterError.value=message(e)}
+  },250)
+  onCleanup(()=>{clearTimeout(timer);ctl.abort()})
+})
+watch([keyword,showSuggestions],([term,open],_old,onCleanup)=>{
+  suggestions.value=[]
+  if(!open||term.trim().length<2)return
+  const ctl=new AbortController()
+  const timer=setTimeout(async()=>{
+    try{
+      const data=await api<{suggestions:typeof suggestions.value}>('/search/suggest'+qs({q:term.trim().slice(0,100),limit:6}),{signal:ctl.signal})
+      if(!ctl.signal.aborted)suggestions.value=data.suggestions
+    }catch{ /* The search form remains usable when suggestions are unavailable. */ }
+  },240)
+  onCleanup(()=>{clearTimeout(timer);ctl.abort()})
+})
+function useSuggestion(suggestion:typeof suggestions.value[number]){
+  if(suggestion.kind==='AUTHOR'&&suggestion.resourceId){
+    keyword.value='';authorName.value=''
+    if(selected.value.authorIds.includes(suggestion.resourceId))submit()
+    else choose('authorIds',suggestion.resourceId,suggestion.text)
+  }else{keyword.value=suggestion.text;submit()}
+}
+const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value.total/page.value.pageSize),Math.floor(10000/page.value.pageSize))):1)
 </script>
+
 <template>
-<div class="wrap">
-  <div class="crumb"><RouterLink to="/search">Scholar Archive</RouterLink> / Public portal</div>
-  <h1>{{title}}</h1>
-  <p v-if="status" class="errorbox" role="alert">{{status}}</p>
-  <p v-if="busy" class="load" role="status">Loading…</p>
-  <section v-if="stats">
-    <div class="stats"><div v-for="[key,label] in counts" :key="key" class="stat"><strong>{{stats[key]??0}}</strong><span>{{label}}</span></div></div>
-    <a :href="reference('/stats')">Open detailed fields, institutions and co-authorship statistics</a>
-  </section>
-  <div v-if="record" class="rightgrid section-gap">
-    <article><p class="tag">{{titles[record.type]??record.type}}</p>
-      <p class="author-links"><span v-for="(a,i) in record.authors" :key="i">
-        <RouterLink v-if="a.scholarId" :to="'/scholar/'+encodeURIComponent(a.scholarId)">{{a.name}}</RouterLink><span v-else>{{a.name}}</span>{{i+1!==(record.authors?.length??0)?', ':''}}
-      </span></p>
-      <p class="small muted">{{referenceNames(record.institutions)}} · {{record.year??'—'}}</p>
-      <div class="abstract"><h2>Abstract</h2><p>{{record.abstractText||'No abstract available.'}}</p></div>
-      <p class="row"><a :href="reference('/record/'+encodeURIComponent(record.achievementId))">Open full metadata and citation options</a>
-        <a :href="reference('/change/new?achievementId='+encodeURIComponent(record.achievementId))">Suggest a correction</a></p>
-    </article><aside><section class="card"><h2>Source and dates</h2><p>{{record.source?.name}}</p><p>{{record.updatedAt}}</p>
-      <a v-if="safe(record.source?.recordUrl)" :href="safe(record.source?.recordUrl)??undefined" rel="noopener noreferrer" target="_blank">View source record</a>
-    </section><section class="card"><h2>Related records</h2><ul class="rowlist"><li v-for="r in related" :key="r.achievementId">
-      <RouterLink :to="'/record/'+encodeURIComponent(r.achievementId)">{{r.title}}</RouterLink></li></ul></section></aside>
+  <div class="wrap">
+    <div class="crumb"><RouterLink to="/search">Scholar Archive</RouterLink> / Public portal</div>
+    <h1>Search academic records</h1>
+    <form class="search" @submit.prevent="submit" @keydown.esc="showSuggestions=false">
+      <input v-model="keyword" type="search" aria-label="Search keywords" maxlength="200" placeholder="Title, author or keyword" @focus="showSuggestions=true" @input="showSuggestions=true">
+      <button class="primary">Search</button>
+    </form>
+    <ul v-if="suggestions.length" class="suggestions" aria-label="Search suggestions">
+      <li v-for="s in suggestions" :key="`${s.kind}:${s.resourceId}:${s.text}`"><button type="button" @click="useSuggestion(s)">
+        <span class="tag">{{s.kind==='AUTHOR'?'Author':'Title'}}</span>{{s.text}}</button></li>
+    </ul>
+    <div class="grid">
+      <aside class="filter" aria-label="Search filters">
+        <div class="between"><h2>Filters</h2><RouterLink to="/search">Clear all</RouterLink></div>
+        <form @submit.prevent="submit">
+          <fieldset class="facet-group"><legend>Year range</legend><div class="year-range">
+            <label for="year-from">From <input id="year-from" v-model="yearFrom" type="number" min="1000" max="2100"></label>
+            <label for="year-to">To <input id="year-to" v-model="yearTo" type="number" min="1000" max="2100"></label>
+          </div></fieldset>
+          <label for="author-name">Author name contains</label><input id="author-name" v-model="authorName" type="text" maxlength="100">
+          <button class="pad-top">Apply filters</button>
+        </form>
+        <p v-if="filterError" class="errorbox" role="alert">{{filterError}}</p>
+        <label for="search-data-scope">Data scope</label><select id="search-data-scope" v-model="dataScope" @change="submit">
+          <option value="ALL">All public records</option><option value="REAL">Real metadata</option><option value="SIMULATED">Simulated records</option></select>
+        <fieldset v-for="[key,title,facet] in groups" :key="key" class="facet-group" :data-facet="key">
+          <legend>{{title}}</legend>
+          <input v-if="key==='authorIds'" v-model="authorLookup" type="search" aria-label="Find researcher" placeholder="Find a researcher">
+          <input v-if="key==='institutionIds'" v-model="institutionLookup" type="search" aria-label="Find institution" placeholder="Find an institution">
+          <div class="facet-options">
+            <label v-for="entry in options(key,facet)" :key="entry.key" class="facet-option">
+              <input type="checkbox" :checked="selected[key].includes(entry.key)" @change="choose(key,entry.key,entry.label)">
+              {{key==='types'?typeLabel(entry.key):key==='sources'?sourceLabel(entry.label):entry.label}} <span v-if="entry.count!=null">{{entry.count}}</span>
+            </label>
+            <p v-if="!options(key,facet).length" class="small muted">No matching options.</p>
+          </div>
+        </fieldset>
+      </aside>
+      <section class="results" :aria-busy="busy">
+        <div class="between"><strong aria-live="polite">{{page ? `${page.total} matching records` : 'Search results'}}</strong>
+          <div class="row"><label for="record-sort">Sort</label><select id="record-sort" v-model="sort" @change="submit">
+            <option value="relevance">Relevance</option><option value="year_desc">Newest year</option>
+            <option value="citations_desc">Citations</option><option value="updated_desc">Last updated</option>
+          </select></div>
+        </div>
+        <div v-if="chips.length||yearFrom||yearTo||authorName||fieldBucket||coauthorIds.length" class="filter-chips pad-top" aria-label="Selected filters">
+          <button v-for="chip in chips" :key="`${chip.key}:${chip.id}`" :aria-label="`Remove ${chip.label}`" @click="choose(chip.key,chip.id,chip.label)">{{chip.label}} ×</button>
+          <button v-if="yearFrom||yearTo" @click="yearFrom='';yearTo='';submit()">Years {{yearFrom||'Any'}}–{{yearTo||'Any'}} ×</button>
+          <button v-if="authorName" @click="authorName='';submit()">Author: {{authorName}} ×</button>
+          <button v-if="fieldBucket" @click="fieldBucket='';submit()">Exact field: {{facetLabel('fieldIds',fieldBucket)}} ×</button>
+          <button v-if="coauthorIds.length" @click="coauthorIds=[];submit()">
+            {{coauthorIds.length>1?'Shared records':'Contributor'}}: {{coauthorIds.map(id=>facetLabel('authorIds',id)).join(' + ')}} ×
+          </button>
+        </div>
+        <p v-if="busy" class="load" role="status">Loading records…</p>
+        <p v-if="error" class="errorbox" role="alert">{{error}} <button type="button" @click="revision++">Retry</button></p>
+        <template v-if="page&&!error">
+          <p v-if="!page.list.length&&!busy" class="empty">No matching records. Try a shorter query or clear a filter.</p>
+          <article v-for="r in page.list" :key="r.achievementId" class="result">
+            <div class="between"><h3><RouterLink :to="{name:'record',params:{id:r.achievementId},query:{from:route.fullPath}}">{{r.title}}</RouterLink></h3>
+              <div><span v-if="r.isSimulated" class="tag orange">Simulated</span><span class="tag">{{typeLabel(r.type)}}</span></div></div>
+            <div class="author-links small"><template v-for="(author,i) in r.authors" :key="i">
+              <RouterLink v-if="author.scholarId" :to="`/scholar/${encodeURIComponent(author.scholarId)}`">{{author.name}}</RouterLink>
+              <span v-else>{{author.name}}</span></template></div>
+            <p class="small muted">{{r.year??'—'}} · {{referenceNames(r.institutions)}} · {{sourceLabel(r.source?.name??'Source unavailable')}}</p>
+          </article>
+          <div class="pager"><span>Page {{page.page}} of {{pageLimit}}</span><div class="row">
+            <label for="page-size">Per page</label><select id="page-size" v-model="size" @change="submit"><option v-for="n in [10,20,50,100]" :key="n">{{n}}</option></select>
+            <RouterLink v-if="page.page>1" class="pager-link" :to="queryPage(page.page-1)">Previous</RouterLink>
+            <RouterLink v-if="page.page<pageLimit" class="pager-link" :to="queryPage(page.page+1)">Next</RouterLink>
+          </div></div>
+          <p v-if="page.total>10000" class="small muted">Narrow the filters to browse beyond the first 10,000 matches.</p>
+        </template>
+      </section>
+    </div>
   </div>
-  <template v-if="route.path==='/search'">
-    <p class="small muted">Find academic records by title, author or record type.</p>
-    <form class="search" @submit.prevent="submit"><input aria-label="Search keywords" v-model="keyword" type="search" maxlength="200" placeholder="e.g. Knowledge graphs"><button>Search</button></form>
-    <div class="grid"><aside class="filter"><h2>Filters</h2>
-      <label for="record-type">Record type</label><select id="record-type" v-model="type" @change="submit"><option value="">All types</option>
-        <option v-for="(label,key) in titles" :key="key" :value="key">{{label}}</option></select>
-      <label for="record-sort">Sort</label><select id="record-sort" v-model="sort" @change="submit">
-        <option value="relevance">Relevance</option><option value="year_desc">Newest year</option><option value="citations_desc">Citations</option><option value="updated_desc">Last updated</option>
-      </select><p><a :href="reference('/search')">Open all search filters</a></p>
-    </aside>
-    <section class="results" v-if="page"><div class="between"><strong aria-live="polite">{{page.total}} matching records</strong></div>
-      <p v-if="!page.list.length" class="empty">No matching records.</p>
-      <article class="result" v-for="r in page.list" :key="r.achievementId">
-        <div class="between"><h3><RouterLink :to="'/record/'+encodeURIComponent(r.achievementId)">{{r.title}}</RouterLink></h3><span class="tag">{{titles[r.type]??r.type}}</span></div>
-        <p>{{r.authors?.map(a=>a.name).join(', ')}}</p><p class="small muted">{{r.year??'—'}} · {{referenceNames(r.institutions)}}</p>
-      </article>
-      <div class="pager"><span>Page {{page.page}} of {{Math.max(1,Math.ceil(page.total/page.pageSize))}}</span><div class="row">
-        <RouterLink v-if="page.page>1" class="pager-link" :to="queryPage(page.page-1)">Previous</RouterLink>
-        <RouterLink v-if="page.page*page.pageSize<page.total" class="pager-link" :to="queryPage(page.page+1)">Next</RouterLink>
-      </div></div>
-    </section></div>
-  </template>
-</div>
 </template>

@@ -171,6 +171,64 @@
           },
           {
             "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ],
+              "default": "ALL"
+            }
+          },
+          {
+            "name": "fieldBucket",
+            "in": "query",
+            "required": false,
+            "description": "Exact field bucket for chart drill-down. Intersects the existing expanded fieldIds filter.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
+          },
+          {
+            "name": "coauthorIds",
+            "in": "query",
+            "required": false,
+            "description": "All supplied scholars must be credited on the same achievement.",
+            "schema": {
+              "type": "array",
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160
+              }
+            }
           }
         ],
         "responses": {
@@ -477,6 +535,26 @@
                               "items": {
                                 "$ref": "#/components/schemas/AchievementSummary"
                               }
+                            },
+                            "explanations": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "achievementId": {
+                                    "type": "string"
+                                  },
+                                  "reasons": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "algorithmVersion": {
+                              "type": "string"
                             }
                           }
                         }
@@ -993,6 +1071,43 @@
           },
           {
             "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ],
+              "default": "ALL"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/FieldIds"
+          },
+          {
+            "$ref": "#/components/parameters/InstitutionIds"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
           }
         ],
         "responses": {
@@ -1098,6 +1213,40 @@
           },
           {
             "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ],
+              "default": "ALL"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/InstitutionIds"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
           }
         ],
         "responses": {
@@ -1177,6 +1326,40 @@
           },
           {
             "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ],
+              "default": "ALL"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/InstitutionIds"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
           }
         ],
         "responses": {
@@ -1255,6 +1438,89 @@
           },
           {
             "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "$ref": "#/components/parameters/Types"
+          },
+          {
+            "$ref": "#/components/parameters/FieldIds"
+          },
+          {
+            "$ref": "#/components/parameters/InstitutionIds"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "required": false,
+            "description": "Public metadata scope. Defaults to ALL.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ]
+            }
+          },
+          {
+            "name": "previousYearFrom",
+            "in": "query",
+            "required": false,
+            "description": "Optional explicit comparison window; provide both bounds.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 2100
+            }
+          },
+          {
+            "name": "previousYearTo",
+            "in": "query",
+            "required": false,
+            "description": "Optional explicit comparison window; provide both bounds.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1000,
+              "maximum": 2100
+            }
+          },
+          {
+            "name": "compareLatest",
+            "in": "query",
+            "required": false,
+            "description": "When years are omitted, compare the latest available year with its preceding year.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "description": "Focus both windows on one normalized paper keyword. Counts use exact matches. Shares use all in-scope papers for each window.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160
+            }
           }
         ],
         "responses": {
@@ -1336,6 +1602,53 @@
           },
           {
             "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "$ref": "#/components/parameters/YearFrom"
+          },
+          {
+            "$ref": "#/components/parameters/YearTo"
+          },
+          {
+            "$ref": "#/components/parameters/Types"
+          },
+          {
+            "$ref": "#/components/parameters/FieldIds"
+          },
+          {
+            "$ref": "#/components/parameters/InstitutionIds"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "required": false,
+            "description": "Public metadata scope. Defaults to ALL.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ]
+            }
           }
         ],
         "responses": {
@@ -4866,7 +5179,8 @@
               "enum": [
                 "QUARANTINED",
                 "RESOLVED",
-                "EXCLUDED"
+                "EXCLUDED",
+                "PENDING_REVIEW"
               ]
             }
           },
@@ -5078,7 +5392,10 @@
                     "type": "string",
                     "enum": [
                       "CORRECT",
-                      "EXCLUDE"
+                      "EXCLUDE",
+                      "LINK",
+                      "KEEP_SEPARATE",
+                      "SPLIT"
                     ]
                   },
                   "comment": {
@@ -5091,6 +5408,10 @@
                   },
                   "correction": {
                     "$ref": "#/components/schemas/ChangeContent"
+                  },
+                  "targetAchievementId": {
+                    "type": "string",
+                    "maxLength": 256
                   }
                 }
               }
@@ -6708,6 +7029,972 @@
           }
         }
       }
+    },
+    "/api/v1/profile-workspace/{scholarId}": {
+      "get": {
+        "operationId": "getProfileWorkspace",
+        "summary": "Read owned profile presentation",
+        "x-api-id": "DEMO-012",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ScholarIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "biography",
+                        "version"
+                      ],
+                      "properties": {
+                        "biography": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateProfileBiography",
+        "summary": "Update owned profile biography",
+        "x-api-id": "DEMO-013",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ScholarIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "biography",
+                  "expectedVersion"
+                ],
+                "properties": {
+                  "biography": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "biography",
+                        "version"
+                      ],
+                      "properties": {
+                        "biography": {
+                          "type": "string",
+                          "maxLength": 2000
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/profile-workspace/{scholarId}/achievements": {
+      "get": {
+        "operationId": "listProfileWorkspaceRecords",
+        "summary": "List all records associated with an owned profile",
+        "x-api-id": "DEMO-014",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ScholarIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "list",
+                        "total",
+                        "page",
+                        "pageSize"
+                      ],
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "allOf": [
+                              {
+                                "$ref": "#/components/schemas/AchievementSummary"
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "hiddenOnProfile": {
+                                    "type": "boolean"
+                                  }
+                                }
+                              }
+                            ]
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "pageSize": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/profile-workspace/{scholarId}/achievements/{achievementId}": {
+      "put": {
+        "operationId": "updateProfileRecordVisibility",
+        "summary": "Update visibility on this profile",
+        "x-api-id": "DEMO-015",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ScholarIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/AchievementIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "hiddenOnProfile",
+                  "expectedVersion"
+                ],
+                "properties": {
+                  "hiddenOnProfile": {
+                    "type": "boolean"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "achievementId",
+                        "hiddenOnProfile",
+                        "version"
+                      ],
+                      "properties": {
+                        "achievementId": {
+                          "type": "string"
+                        },
+                        "hiddenOnProfile": {
+                          "type": "boolean"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/change-applications/mine": {
+      "get": {
+        "operationId": "listMyChangeApplications",
+        "summary": "List current account’s change applications",
+        "x-api-id": "DEMO-016",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "name": "scholarId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "list",
+                        "total",
+                        "page",
+                        "pageSize"
+                      ],
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ChangeApplicationResult"
+                          }
+                        },
+                        "total": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "page": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "pageSize": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/profile-workspace": {
+      "get": {
+        "operationId": "listOwnedProfiles",
+        "summary": "List profiles owned by the current account",
+        "x-api-id": "DEMO-017",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "list"
+                      ],
+                      "properties": {
+                        "list": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "scholarId",
+                              "name"
+                            ],
+                            "properties": {
+                              "scholarId": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/claims/{claimId}/resubmission-evidence": {
+      "get": {
+        "operationId": "getClaimResubmissionEvidence",
+        "summary": "Read reusable evidence for an owned returned claim",
+        "x-api-id": "DEMO-018",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClaimIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "email": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "emailVerificationId": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "orcidVerificationId": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      }
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid input, insufficient access, stale version, or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/index-reconciliation": {
+      "get": {
+        "operationId": "getIndexReconciliation",
+        "x-api-id": "DEMO-019",
+        "summary": "Read the latest index reconciliation status",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid request, insufficient access, conflict or unavailable service."
+          }
+        }
+      },
+      "post": {
+        "operationId": "startIndexReconciliation",
+        "x-api-id": "DEMO-020",
+        "summary": "Queue authoritative-catalog and index reconciliation",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid request, insufficient access, conflict or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/admin/achievement-sources/{achievementId}": {
+      "get": {
+        "operationId": "listAchievementSources",
+        "x-api-id": "DEMO-021",
+        "summary": "Read source bindings and immutable observations",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/AchievementIdPath"
+          },
+          {
+            "$ref": "#/components/parameters/Page"
+          },
+          {
+            "$ref": "#/components/parameters/PageSize"
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "msg",
+                    "data",
+                    "traceId"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "enum": [
+                        0
+                      ]
+                    },
+                    "msg": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "traceId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Invalid request, insufficient access, conflict or unavailable service."
+          }
+        }
+      }
+    },
+    "/api/v1/stats/dashboard": {
+      "get": {
+        "x-api-id": "API-069",
+        "x-spec-section": "Statistics and chart drill-down",
+        "tags": [
+          "03-字典与统计"
+        ],
+        "operationId": "getStatsDashboard",
+        "summary": "Read a coherent statistics dashboard",
+        "description": "Public overview and paginated institution and field ranks from the same published-record snapshot.",
+        "security": [],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/YearFrom"
+          },
+          {
+            "$ref": "#/components/parameters/YearTo"
+          },
+          {
+            "$ref": "#/components/parameters/Types"
+          },
+          {
+            "$ref": "#/components/parameters/FieldIds"
+          },
+          {
+            "$ref": "#/components/parameters/InstitutionIds"
+          },
+          {
+            "name": "sources",
+            "in": "query",
+            "required": false,
+            "description": "Exact public source labels. Repeated values are ORed.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "maxItems": 20,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            }
+          },
+          {
+            "name": "dataScope",
+            "in": "query",
+            "required": false,
+            "description": "Public metadata scope. Defaults to ALL.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ALL",
+                "REAL",
+                "SIMULATED"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XTraceId"
+          },
+          {
+            "name": "fieldPage",
+            "in": "query",
+            "required": false,
+            "description": "Ranking page, starting at 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          {
+            "name": "institutionPage",
+            "in": "query",
+            "required": false,
+            "description": "Ranking page, starting at 1.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "description": "Rows per ranking page. Defaults to 12.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功，统计快照。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ApiEnvelope"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "data"
+                      ],
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/StatisticsDashboard"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "examples": {
+                  "success": {
+                    "summary": "说明书 5.9 示例",
+                    "value": {
+                      "code": 0,
+                      "msg": "success",
+                      "data": {
+                        "achievementCount": 1000000,
+                        "scholarCount": 80000,
+                        "institutionCount": 1200,
+                        "paperCitationCount": 2500000,
+                        "byType": [
+                          {
+                            "type": "PAPER",
+                            "count": 700000
+                          },
+                          {
+                            "type": "PATENT",
+                            "count": 180000
+                          },
+                          {
+                            "type": "PROJECT",
+                            "count": 80000
+                          },
+                          {
+                            "type": "AWARD",
+                            "count": 40000
+                          }
+                        ],
+                        "asOf": "2026-11-24 09:00:00",
+                        "dataVersion": "stats_20261124_09"
+                      },
+                      "traceId": "tr_20261124_001"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7612,6 +8899,18 @@
             "items": {
               "$ref": "#/components/schemas/FacetBucket"
             }
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FacetBucket"
+            }
           }
         }
       },
@@ -8223,6 +9522,58 @@
           "dataVersion": {
             "type": "string",
             "description": "统计快照版本，便于前后端对齐口径。"
+          },
+          "dataScope": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "REAL",
+              "SIMULATED"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "classificationVersion": {
+            "type": "string"
+          },
+          "algorithmVersion": {
+            "type": "string"
+          },
+          "sourceWatermark": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "byYear": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "year": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "undatedCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fieldAssignments": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "institutionAssignments": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -8265,6 +9616,20 @@
             "items": {
               "$ref": "#/components/schemas/YearCount"
             }
+          },
+          "byType": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeCount"
+            }
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "paperCitationCount": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -8292,6 +9657,30 @@
               },
               "dataVersion": {
                 "type": "string"
+              },
+              "dataScope": {
+                "type": "string",
+                "enum": [
+                  "ALL",
+                  "REAL",
+                  "SIMULATED"
+                ]
+              },
+              "scope": {
+                "type": "string"
+              },
+              "classificationVersion": {
+                "type": "string"
+              },
+              "algorithmVersion": {
+                "type": "string"
+              },
+              "sourceWatermark": {
+                "type": "string"
+              },
+              "filters": {
+                "type": "object",
+                "additionalProperties": true
               }
             }
           }
@@ -8324,6 +9713,28 @@
           "paperCitationCount": {
             "type": "integer",
             "minimum": 0
+          },
+          "byType": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TypeCount"
+            }
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "year": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
           }
         }
       },
@@ -8351,6 +9762,30 @@
               },
               "dataVersion": {
                 "type": "string"
+              },
+              "dataScope": {
+                "type": "string",
+                "enum": [
+                  "ALL",
+                  "REAL",
+                  "SIMULATED"
+                ]
+              },
+              "scope": {
+                "type": "string"
+              },
+              "classificationVersion": {
+                "type": "string"
+              },
+              "algorithmVersion": {
+                "type": "string"
+              },
+              "sourceWatermark": {
+                "type": "string"
+              },
+              "filters": {
+                "type": "object",
+                "additionalProperties": true
               }
             }
           }
@@ -8392,6 +9827,280 @@
           },
           "dataVersion": {
             "type": "string"
+          },
+          "dataScope": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "REAL",
+              "SIMULATED"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "classificationVersion": {
+            "type": "string"
+          },
+          "algorithmVersion": {
+            "type": "string"
+          },
+          "sourceWatermark": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "comparison": {
+            "type": "string",
+            "enum": [
+              "COMPARABLE",
+              "NO_BASELINE",
+              "WINDOW_MISMATCH",
+              "SOURCE_COVERAGE_CHANGED",
+              "CLASSIFICATION_CHANGED",
+              "RULE_CHANGED"
+            ]
+          },
+          "previousWindow": {
+            "type": "object",
+            "properties": {
+              "yearFrom": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "yearTo": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "achievementCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "paperCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "classificationVersions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "sourceCoverage": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ruleVersions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "currentWindow": {
+            "type": "object",
+            "properties": {
+              "yearFrom": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "yearTo": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "achievementCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "paperCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sources": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "classificationVersions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "sourceCoverage": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "ruleVersions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fieldId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "comparison": {
+                  "type": "string",
+                  "enum": [
+                    "COMPARABLE",
+                    "NO_BASELINE",
+                    "WINDOW_MISMATCH",
+                    "SOURCE_COVERAGE_CHANGED",
+                    "CLASSIFICATION_CHANGED",
+                    "RULE_CHANGED"
+                  ]
+                },
+                "previousCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "currentCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "previousShare": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "currentShare": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "delta": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "growthPercent": {
+                  "type": "number",
+                  "nullable": true
+                }
+              }
+            }
+          },
+          "topics": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "trend": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "year": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                },
+                "comparison": {
+                  "type": "string",
+                  "enum": [
+                    "COMPARABLE",
+                    "NO_BASELINE",
+                    "WINDOW_MISMATCH",
+                    "SOURCE_COVERAGE_CHANGED",
+                    "CLASSIFICATION_CHANGED",
+                    "RULE_CHANGED"
+                  ]
+                },
+                "previousCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "currentCount": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "previousShare": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "currentShare": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "delta": {
+                  "type": "integer",
+                  "nullable": true
+                },
+                "growthPercent": {
+                  "type": "number",
+                  "nullable": true
+                },
+                "previousTrend": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "year": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "cooccurrences": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "first": {
+                  "type": "string"
+                },
+                "second": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
           }
         }
       },
@@ -8427,6 +10136,18 @@
                   "type": "integer",
                   "minimum": 0,
                   "description": "节点权重（合作成果数）。"
+                },
+                "degree": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "degreeCentrality": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "communityId": {
+                  "type": "string"
                 }
               }
             }
@@ -8461,6 +10182,38 @@
           "truncated": {
             "type": "boolean",
             "description": "是否因节点上限被截断；为 `true` 时前端应提示\"网络已简化展示\"。"
+          },
+          "dataScope": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "REAL",
+              "SIMULATED"
+            ]
+          },
+          "scope": {
+            "type": "string"
+          },
+          "classificationVersion": {
+            "type": "string"
+          },
+          "algorithmVersion": {
+            "type": "string"
+          },
+          "sourceWatermark": {
+            "type": "string"
+          },
+          "filters": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "nodeTotal": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "edgeTotal": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -10446,6 +12199,63 @@
             "description": "事件载荷。例如 `AchievementChanged` 携带 `achievementId`、`changeType`、`version`；\n`CrawlTaskCompleted` 语义限定为\"原始采集阶段结束\"，载荷含 `stage=FETCHING`。\n"
           }
         }
+      },
+      "StatisticsDashboard": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/StatsOverview"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "fields": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PageMeta"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "list"
+                    ],
+                    "properties": {
+                      "list": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/FieldStat"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "institutions": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/PageMeta"
+                  },
+                  {
+                    "type": "object",
+                    "required": [
+                      "list"
+                    ],
+                    "properties": {
+                      "list": {
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/components/schemas/InstitutionStat"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "stale": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
       }
     }
   }

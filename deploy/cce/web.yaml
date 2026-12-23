@@ -37,6 +37,8 @@ kind: Ingress
 metadata:
   name: scholar-archive
   namespace: scholar-archive
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "101m"
 spec:
   ingressClassName: nginx
   tls:

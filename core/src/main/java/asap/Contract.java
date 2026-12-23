@@ -43,7 +43,8 @@ public final class Contract{
         if(path.startsWith("/api/v1/search/")||path.startsWith("/api/v1/achievements/"))return Settings.Role.SEARCH;
         if(path.startsWith("/api/v1/admin/crawl-tasks")||path.startsWith("/api/v1/tasks/")
             ||path.startsWith("/api/v1/admin/data-sources")||path.startsWith("/api/v1/admin/import-materials")
-            ||path.startsWith("/api/v1/admin/governance-records"))return Settings.Role.CRAWL_CONTROL;
+            ||path.startsWith("/api/v1/admin/governance-records")||path.startsWith("/api/v1/admin/index-reconciliation")
+            ||path.startsWith("/api/v1/admin/achievement-sources/"))return Settings.Role.CRAWL_CONTROL;
         return Settings.Role.ONLINE;
     }
     Match match(String method,String path){

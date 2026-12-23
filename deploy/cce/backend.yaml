@@ -122,8 +122,8 @@ spec:
             - {name: ASAP_RUNNER, value: "cce"}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
           resources:
-            requests: {cpu: "100m", memory: "224Mi"}
-            limits: {cpu: "1000m", memory: "512Mi"}
+            requests: {cpu: "100m", memory: "384Mi"}
+            limits: {cpu: "1000m", memory: "1Gi"}
           startupProbe: {httpGet: {path: /healthz, port: http}, failureThreshold: 24, periodSeconds: 5}
           readinessProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 5}
           volumeMounts:

@@ -1,0 +1,2 @@
+sourceIdentifier,type,title,isSimulated,updatedAt,authors,institutions,fields,patent.jurisdiction,patent.publicationNumber,patent.applicationDate,patent.publicationDate
+fixture-patent-1,PATENT,"Aurora checkpoint patent, public metadata",true,2026-11-25T09:00:00Z,Fixture Inventor,I001,F0812,CN,CN901234567A,2022-01-12,2024-02-29

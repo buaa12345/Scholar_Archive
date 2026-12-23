@@ -35,5 +35,10 @@ final class ObsObjects implements ObjectsStore {
         }catch(IOException e){throw ApiError.unavailable();}
         catch(ObsException e){if(e.getResponseCode()==404)throw ApiError.missing();throw ApiError.unavailable();}
     }
+    @Override public void delete(String key){
+        ObjectsStore.validate(key);
+        try{client.deleteObject(bucket,key);}
+        catch(ObsException e){if(e.getResponseCode()!=404)throw ApiError.unavailable();}
+    }
     @Override public void close(){try{client.close();}catch(Exception ignored){}}
 }

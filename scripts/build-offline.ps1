@@ -1,19 +1,28 @@
+param([string]$OutputDirectory='.runtime')
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
-$runtime=Join-Path $PWD.Path '.runtime'
+$runtime=if([IO.Path]::IsPathRooted($OutputDirectory)){[IO.Path]::GetFullPath($OutputDirectory)}else{[IO.Path]::GetFullPath((Join-Path $PWD.Path $OutputDirectory))}
 [IO.Directory]::CreateDirectory($runtime)|Out-Null
 $classes=Join-Path $runtime 'classes'
 [IO.Directory]::CreateDirectory($classes)|Out-Null
 $repository=Join-Path $HOME '.m2/repository/com/fasterxml/jackson/core'
-$deps=@()
-foreach($m in @('jackson-annotations','jackson-core','jackson-databind')){
-  $d=Get-ChildItem -LiteralPath (Join-Path $repository $m) -Recurse -File -Filter '*.jar' -ErrorAction SilentlyContinue |
-    Where-Object {$_.Name -match '^[a-z-]+-2\.[0-9]+\.[0-9]+\.jar$'} |
-    Sort-Object -Property @{Expression={[version]$_.BaseName.Substring($m.Length+1)}} -Descending |
-    Select-Object -First 1
-  if(!$d){throw "No cached $m; use the normal Maven build with registry access."}
-  $deps+=$d.FullName
+$modules=@('jackson-databind','jackson-core','jackson-annotations')
+$available=@{}
+foreach($module in $modules){
+  $available[$module]=@(Get-ChildItem -LiteralPath (Join-Path $repository $module) -Recurse -File -Filter '*.jar' -ErrorAction SilentlyContinue |
+    Where-Object {$_.Name -match '^[a-z-]+-2\.\d+(\.\d+)?\.jar$'} |
+    Sort-Object -Property @{Expression={[version]$_.BaseName.Substring($module.Length+1)}} -Descending)
 }
+$deps=@()
+foreach($databind in $available['jackson-databind']){
+  $release=([version]$databind.BaseName.Substring('jackson-databind-'.Length)).ToString(2)
+  $prefix=[regex]::Escape($release)
+  $chosen=@(foreach($module in $modules){
+    $available[$module] | Where-Object {$_.BaseName -match "-$prefix(\.\d+)?$"} | Select-Object -First 1
+  })
+  if($chosen.Count -eq $modules.Count){$deps=@($chosen.FullName);break}
+}
+if(!$deps){throw 'No compatible cached Jackson release; use the normal Maven build with registry access.'}
 $sources=@(Get-ChildItem -LiteralPath 'core/src/main/java' -Recurse -File -Filter '*.java' | ForEach-Object {$_.FullName})
 $sep=[IO.Path]::PathSeparator
 & javac -encoding UTF-8 --release 17 -cp ($deps -join $sep) -d $classes @sources

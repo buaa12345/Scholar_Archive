@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readdir} from 'node:fs/promises'
 
 // Read-only deployment check. Works against Compose or the JDK gateway.
-const origin='http://127.0.0.1:4320'
+const origin=process.env.ASAP_ORIGIN??'http://127.0.0.1:4320'
 async function get(path,type,status=200,headers){
   const res=await fetch(new URL(path,origin),{headers,redirect:'error',signal:AbortSignal.timeout(8000)})
   try{
@@ -29,6 +29,7 @@ for(const name of modules){
 const revalidated=await get('/reference/app.mjs',javascript,200,{'If-Modified-Since':new Date().toUTCString()})
 await revalidated.body?.cancel()
 await (await get('/reference/prototype.css',/^text\/css\b/i)).body?.cancel()
+await (await get('/reference/app.css',/^text\/css\b/i)).body?.cancel()
 await (await get('/reference/__missing_module__.mjs',null,404)).body?.cancel()
 console.log(`PASS: reference page, ${modules.length} JavaScript modules, stylesheet, and missing-module 404`)
 

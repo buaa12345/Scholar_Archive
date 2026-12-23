@@ -1,28 +1,37 @@
 import {ref} from 'vue'
 
-export interface Account {accountId:string; username:string; email?:string|null; roles:string[]; permissions:string[]}
+export interface Account {accountId:string; username:string; email?:string|null; roles:string[]; permissions:string[]; authorizedPortalIds?:string[]}
 export interface Token {accessToken:string; refreshToken?:string; expiresIn?:number}
 interface Envelope<T>{code:number;msg:string;data:T;traceId:string}
 export interface Page<T>{list:T[];total:number;page:number;pageSize:number}
-export interface Reference {fieldId?:string; institutionId?:string; name:string}
+export interface Reference {fieldId?:string; institutionId?:string; name:string; children?:Reference[]}
 export interface Researcher{
   scholarId:string;name:string;title?:string|null;orcid?:string|null;institutions:Reference[];fields:Reference[];
   bindingStatus?:string;portal?:{portalId:string;bindingStatus:string}|null;
+  biography?:string;achievementCounts?:Record<string,number>;
   viewerContext?:{canClaim?:boolean;canManage?:boolean;activeClaimId?:string|null}|null
 }
+export type RecordType='PAPER'|'PATENT'|'PROJECT'|'AWARD'
+export interface Author {name:string;scholarId?:string|null;authorOrder?:number;order?:number;contributorRole?:string;correspondingAuthor?:boolean}
 export interface RecordItem {
   achievementId:string;type:string;title:string;year?:number;abstractText?:string;
-  authors?:{name:string;scholarId?:string|null}[];institutions?:Reference[];fields?:Reference[];
-  source?:{name?:string;recordUrl?:string|null};updatedAt?:string;
+  authors?:Author[];institutions?:Reference[];fields?:Reference[];
+  source?:{name?:string;recordUrl?:string|null;collectedAt?:string};updatedAt?:string;citationCount?:number|null;version?:number;
+  paper?:Record<string,unknown>;patent?:Record<string,unknown>;project?:Record<string,unknown>;award?:Record<string,unknown>;
+  hiddenOnProfile?:boolean;
+  isSimulated?:boolean;datePrecision?:Record<string,string>;
 }
 export interface Bucket {key:string;label:string;count:number}
-export interface SearchPage extends Page<RecordItem>{facets?:Record<string,Bucket[]>|null}
+export interface SearchPage extends Page<RecordItem>{facets?:Record<string,Bucket[]>|null;dataUpdatedAt?:string|null}
 export interface Job {
   taskId:string;sourceId:string;sourceName?:string;status:string;phase:string;progress:number|null;version:number;
   fetchedCount?:number;processedCount?:number;acceptedCount?:number;indexedCount?:number;quarantinedCount?:number;errorCode?:string;
   allowedActions?:string[];
+  insertedCount?:number;updatedCount?:number;linkedCount?:number;unchangedCount?:number;staleCount?:number;
+  filteredCount?:number;reviewCount?:number;fetchBatches?:number;governBatch?:number;truncated?:boolean;
+  checkpoint?:{batchNo:number;fetchedBatches?:number;records?:number;savedAt:string};
 }
-export interface Source {sourceId:string;name:string;accessMode:string;enabled:boolean;supportedTypes:string[]}
+export interface Source {sourceId:string;name:string;accessMode:string;enabled:boolean;supportedTypes:string[];licenseSummary?:string;available?:boolean}
 export interface Diagnostic {category:string;errorCode?:string;response?:{httpStatus?:number;contentType?:string};endpoint?:string;
   checks?:{key:string;status:string}[];allowedAlternativeSourceIds?:string[];canRetry?:boolean}
 
@@ -54,6 +63,8 @@ export async function api<T=unknown>(path:string, options:{method?:string;body?:
   return out.data
 }
 export async function loadAccount(){if(tokens.value)try{current.value=await api<Account>('/auth/me')}catch{save(null);current.value=null}}
+let initialAccount:Promise<void>|undefined
+export function initializeAccount(){return initialAccount??=loadAccount()}
 export async function login(username:string,password:string){save(await api<Token>('/auth/login',{method:'POST',body:{username,password},public:true}));await loadAccount()}
 export async function logout(){try{await api('/auth/logout',{method:'POST'})}finally{save(null);current.value=null}}
 export function qs(input:Record<string,unknown>){
@@ -64,6 +75,6 @@ export function qs(input:Record<string,unknown>){
   }
   const s=q.toString();return s?'?'+s:''
 }
-export function reference(path:string){return '/reference/index.html#'+path}
 const aliases:Record<string,string>={I001:'Example University',I002:'Open Research Institute',F08:'Engineering and Information Science',F0812:'Computer Science and Technology',F0830:'Environmental Science and Engineering','F-OTHER':'Other'}
-export const referenceNames=(v?:Reference[])=>v?.map(x=>aliases[x.fieldId??x.institutionId??'']??x.name).join(', ')||'—'
+export const referenceName=(item:Reference)=>aliases[item.fieldId??item.institutionId??'']??item.name
+export const referenceNames=(v?:Reference[])=>v?.map(referenceName).join(', ')||'—'

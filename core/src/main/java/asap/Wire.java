@@ -7,6 +7,10 @@ import java.util.regex.Pattern;
 import static asap.Json.*;
 
 public final class Wire {
+    public static int requestBodyLimit(String path){
+        if(path.equals("/api/v1/admin/import-materials"))return ImportFiles.MAX_BYTES+1024*1024;
+        return (path.equals("/api/v1/claim-materials")?11:9)*1024*1024;
+    }
     public record Request(String method,String path,String query,Map<String,String> headers,byte[] bytes,String remote){
         public Request{
             var h=new TreeMap<String,String>(String.CASE_INSENSITIVE_ORDER);h.putAll(headers);headers=h;
@@ -55,16 +59,22 @@ public final class Wire {
         if(!m.find())throw ApiError.field("file","Invalid multipart boundary.");
         String boundary=m.group(1)!=null?m.group(1):m.group(2);
         if(!boundary.matches("[\\x21-\\x7e]{1,70}"))throw ApiError.field("file","Invalid multipart boundary.");
-        String text=new String(r.bytes(),StandardCharsets.ISO_8859_1), delimiter="--"+boundary;
-        if(!text.startsWith(delimiter+"\r\n"))throw ApiError.field("file","Invalid multipart data.");
+        byte[] body=r.bytes();
+        byte[] opening=("--"+boundary+"\r\n").getBytes(StandardCharsets.US_ASCII);
+        byte[] delimiter=("\r\n--"+boundary).getBytes(StandardCharsets.US_ASCII);
+        byte[] separator={13,10,13,10};
+        if(!matches(body,opening,0))throw ApiError.field("file","Invalid multipart data.");
         var out=new LinkedHashMap<String,Part>();
-        int start=delimiter.length()+2;
-        while(start<text.length()){
-            int headers=text.indexOf("\r\n\r\n",start);
-            if(headers<0||headers-start>16384)throw ApiError.field("file","Invalid multipart headers.");
-            int end=text.indexOf("\r\n"+delimiter,headers+4);
+        int start=opening.length;
+        while(start<body.length){
+            int headers=indexOf(body,separator,start,Math.min(body.length,start+16388));
+            if(headers<0)throw ApiError.field("file","Invalid multipart headers.");
+            int end=indexOf(body,delimiter,headers+4,body.length);
+            while(end>=0&&!matches(body,new byte[]{45,45},end+delimiter.length)&&
+                    !matches(body,new byte[]{13,10},end+delimiter.length))
+                end=indexOf(body,delimiter,end+delimiter.length,body.length);
             if(end<0)throw ApiError.field("file","Incomplete multipart content.");
-            String h=text.substring(start,headers);
+            String h=new String(body,start,headers-start,StandardCharsets.UTF_8);
             var names=Pattern.compile("(?i)(?:^|[; ])name=\"([a-zA-Z0-9_-]{1,40})\"").matcher(h);
             if(!names.find())throw ApiError.field("file","Invalid part name.");
             String name=names.group(1);
@@ -74,12 +84,18 @@ public final class Wire {
             String media=types.find()?types.group(1).toLowerCase(Locale.ROOT):"";
             if(out.putIfAbsent(name,new Part(name,fileName,media,Arrays.copyOfRange(r.bytes(),headers+4,end)))!=null||out.size()>12)
                 throw ApiError.field(name,"Duplicate or excessive parts.");
-            start=end+2+delimiter.length();
-            if(text.startsWith("--",start))return out;
-            if(!text.startsWith("\r\n",start))throw ApiError.field("file","Invalid multipart delimiter.");
+            start=end+delimiter.length;
+            if(matches(body,new byte[]{45,45},start))return out;
             start+=2;
         }
         throw ApiError.field("file","Multipart stream did not terminate.");
+    }
+    private static boolean matches(byte[] data,byte[] needle,int offset){
+        return offset+needle.length<=data.length&&Arrays.equals(data,offset,offset+needle.length,needle,0,needle.length);
+    }
+    private static int indexOf(byte[] data,byte[] needle,int start,int end){
+        for(int i=start;i<=end-needle.length;i++)if(data[i]==needle[0]&&matches(data,needle,i))return i;
+        return -1;
     }
     private Wire(){}
 }

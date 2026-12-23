@@ -1,0 +1,17 @@
+{
+  "records": [
+    {
+      "type": "PAPER",
+      "sourceIdentifier": "fixture-paper-1",
+      "updatedAt": "2026-11-25T09:00:00Z",
+      "isSimulated": true,
+      "title": "Aurora checkpoint paper",
+      "abstractText": "A synthetic fixture for teaching persistent source observations.",
+      "authors": [{"name": "Lin Wei", "orcid": "0000-0002-1825-0097"}],
+      "institutions": ["I001"],
+      "fields": ["F0812"],
+      "paper": {"doi": " https://doi.org/10.4242/AURORA ", "publicationYear": 2024, "citationCount": 6},
+      "source": {"name": "OpenAlex teaching extract", "recordUrl": "https://example.org/papers/aurora"}
+    }
+  ]
+}
