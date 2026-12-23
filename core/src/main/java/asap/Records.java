@@ -16,7 +16,7 @@ public final class Records {
     static String scholarId(String key){return switch(key){case "S-LIN"->LIN;case "S-HU"->HU;case "S-CHEN"->CHEN;default->key;};}
     static boolean visible(D x){return x!=null&&!Boolean.FALSE.equals(x.get("isPublic"))&&x.s("visibility","PUBLIC").equals("PUBLIC");}
     D scholar(String id){D s=store.find("scholars",scholarId(id));if(!visible(s))throw ApiError.missing();return s;}
-    D portal(String id){return store.all("portals").stream().filter(x->x.s("scholarId").equals(scholarId(id))).findFirst().orElse(null);}
+    D portal(String id){return store.portalFor(scholarId(id));}
     D achievement(String id){D r=store.find("achievements",id);if(!visible(r))throw ApiError.missing();return r;}
     List<D> published(){return store.all("achievements").stream().filter(Records::visible).toList();}
     static boolean hasAuthor(D record,String scholar){
@@ -74,10 +74,11 @@ public final class Records {
         });
     }
     void initializeClassification(){
+        ReferenceData.install(store);
         if(store.find("meta","analyticsLegacyClassification")!=null)return;
         store.tx(()->{
             if(store.find("meta","analyticsLegacyClassification")==null)
-                store.save("meta","analyticsLegacyClassification",d("version",Analytics.taxonomyVersion(store.all("fields"))));
+                store.save("meta","analyticsLegacyClassification",d("version",store.taxonomy()));
             return null;
         });
     }
@@ -151,11 +152,7 @@ public final class Records {
                 if(mark!=null)existing=store.find("achievements",mark.s("achievementId"));
             }
             if(existing==null&&!governed){
-                final String key=dedup;
-                long recordYear=year(merged);
-                String normalizedTitle=lower(title);
-                existing=store.project("achievements",r->r.s("_dedup").equals(key)||
-                    r.s("type").equals(kind)&&lower(r.s("title")).equals(normalizedTitle)&&year(r)==recordYear?r:null).stream().findFirst().orElse(null);
+                existing=store.duplicate(dedup,kind,lower(title),year);
             }
             if(existing!=null&&!visible(existing))throw ApiError.conflict("An unpublished record cannot be restored by harvesting or a normal change.");
             if(existing!=null&&!existing.s("type").equals(kind))throw ApiError.conflict("A source record cannot change its achievement type.");
@@ -181,7 +178,7 @@ public final class Records {
                 if(existing!=null&&existing.rows("fields").equals(result.rows("fields"))){
                     if(existing.containsKey("_classificationVersion"))result.put("_classificationVersion",existing.get("_classificationVersion"));
                 }else{
-                    result.put("_classificationVersion",Analytics.taxonomyVersion(store.all("fields")));
+                    result.put("_classificationVersion",store.taxonomy());
                 }
                 store.save("achievements",key,result);
                 if(!governed)new Governance(store,this).recordPublished(result);

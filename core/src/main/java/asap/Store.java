@@ -11,7 +11,54 @@ import static asap.Json.*;
 
 public interface Store {
     record Entry(String id,D value){}
+    enum Scope { CATALOG, IDENTITY, QUOTA, STATISTICS }
     <T>T tx(Supplier<T> action);
+    default <T>T tx(Scope scope,Supplier<T> action){return tx(action);}
+    default Iterable<D> scan(String bucket){
+        return ()->new Iterator<>(){
+            private Iterator<Entry> page=Collections.emptyIterator();
+            private String cursor="";
+            private boolean done=false;
+            public boolean hasNext(){
+                if(!page.hasNext()&&!done){
+                    var batch=after(bucket,cursor,500);
+                    done=batch.size()<500;
+                    page=batch.iterator();
+                }
+                return page.hasNext();
+            }
+            public D next(){
+                if(!hasNext())throw new NoSuchElementException();
+                Entry item=page.next();cursor=item.id();return item.value();
+            }
+        };
+    }
+    default List<D> due(long now,int limit){
+        return all("indexEvents").stream().filter(x->x.n("next")<=now).limit(limit).toList();
+    }
+    default Map<String,D> findMany(String bucket,Collection<String> ids){
+        Map<String,D> rows=new HashMap<>();
+        for(String id:ids){
+            D found=find(bucket,id);
+            if(found!=null)rows.put(id,found);
+        }
+        return rows;
+    }
+    default String taxonomy(){return Analytics.taxonomyVersion(all("fields"));}
+    default List<D> scholarsBy(String value,boolean orcid,boolean visibleOnly){
+        return all("scholars").stream().filter(s->!visibleOnly||Records.visible(s))
+            .filter(s->orcid?Evidence.canonicalOrcid(s.s("orcid")).equals(value):
+                Governance.compare(s.s("name")).equals(value)||SqlCatalog.shortName(s).equals(value))
+            .limit(orcid?2:20).toList();
+    }
+    default D portalFor(String id){
+        return all("portals").stream().filter(x->x.s("scholarId").equals(id)).findFirst().orElse(null);
+    }
+    default D duplicate(String dedup,String kind,String title,long year){
+        for(D r:scan("achievements"))if(r.s("_dedup").equals(dedup)||
+            r.s("type").equals(kind)&&lower(r.s("title")).equals(title)&&Records.year(r)==year)return r;
+        return null;
+    }
     <T>T readSnapshot(Supplier<T> action);
     D find(String bucket,String id);
     List<D> all(String bucket);
@@ -62,6 +109,10 @@ public interface Store {
         private D bucket(String b){Object v=current.get().get(b);if(v instanceof D r)return r;D m=obj(v);current.get().put(b,m);return m;}
         @Override public D find(String b,String i){return read(false,()->{Object v=bucket(b).get(i);return v==null?null:new D(obj(v));});}
         @Override public List<D> all(String b){return read(false,()->bucket(b).values().stream().map(Json::obj).map(D::new).toList());}
+        @Override public List<D> due(long now,int limit){
+            return read(false,()->bucket("indexEvents").values().stream().map(Json::obj)
+                .filter(x->x.n("next")<=now).limit(limit).map(D::new).toList());
+        }
         @Override public List<Entry> after(String b,String cursor,int limit){return read(false,()->bucket(b).entrySet().stream()
             .filter(e->e.getKey().compareTo(cursor)>0).sorted(Map.Entry.comparingByKey()).limit(limit)
             .map(e->new Entry(e.getKey(),new D(obj(e.getValue())))).toList());}
@@ -78,8 +129,18 @@ public interface Store {
     final class Sql implements Store {
         private final Settings settings;
         private final ThreadLocal<Connection> active=new ThreadLocal<>();
+        private final ThreadLocal<String> taxonomyVersion=new ThreadLocal<>();
+        @Override public String taxonomy(){
+            String current=taxonomyVersion.get();
+            if(current==null){
+                current=Store.super.taxonomy();
+                if(active.get()!=null)taxonomyVersion.set(current);
+            }
+            return current;
+        }
         private final ThreadLocal<Boolean> analyticsChanged=new ThreadLocal<>();
-        public Sql(Settings settings){
+        public Sql(Settings settings){this(settings,true);}
+        Sql(Settings settings,boolean backfill){
             this.settings=settings;
             if(settings.migrate()){
                 try(var conn=connect();var s=conn.createStatement()){
@@ -88,19 +149,26 @@ public interface Store {
                     s.execute("INSERT IGNORE INTO asap_transaction_lock(id) VALUES (1)");
                 }catch(SQLException e){throw new IllegalStateException("RDS/MySQL schema initialization failed (SQL state "+e.getSQLState()+")",e);}
             }
-            try(var conn=connect();var s=conn.createStatement();var r=s.executeQuery("SELECT id FROM asap_transaction_lock WHERE id=1")){if(!r.next())throw new IllegalStateException("Missing transaction lock row");}
+            try(var conn=connect()){SqlCatalog.initialize(conn,settings.migrate());}
             catch(SQLException e){throw new IllegalStateException("RDS/MySQL unavailable or schema not initialized (SQL state "+e.getSQLState()+")",e);}
+            if(backfill)SqlCatalog.backfill(this);
+            else if(!Optional.ofNullable(find("meta","catalog-v4-achievements")).orElseGet(Json::d).b("done"))
+                throw new IllegalStateException("Complete V4 backfill before auditing");
         }
         private Connection connect() throws SQLException{return DriverManager.getConnection(settings.jdbc(),settings.dbUser(),settings.dbPassword());}
-        @Override public <T>T tx(Supplier<T> action){
+        @Override public <T>T tx(Supplier<T> action){return tx(Scope.CATALOG,action);}
+        @Override public <T>T tx(Scope scope,Supplier<T> action){
             if(active.get()!=null)return action.get();
             try(var c=connect()){
                 c.setAutoCommit(false);active.set(c);
                 try{
-                    try(var s=c.createStatement();var r=s.executeQuery("SELECT id FROM asap_transaction_lock WHERE id=1 FOR UPDATE")){if(!r.next())throw ApiError.unavailable();}
+                    try(var s=c.prepareStatement("SELECT id FROM asap_transaction_lock WHERE id=? FOR UPDATE")){
+                        s.setInt(1,scope.ordinal()+1);
+                        try(var r=s.executeQuery()){if(!r.next())throw ApiError.unavailable();}
+                    }
                     T result=action.get();c.commit();return result;
                 }catch(RuntimeException|SQLException e){c.rollback();throw e;}
-                finally{active.remove();analyticsChanged.remove();}
+                finally{active.remove();analyticsChanged.remove();taxonomyVersion.remove();}
             }catch(SQLException e){throw ApiError.unavailable();}
         }
         @Override public <T>T readSnapshot(Supplier<T> action){
@@ -111,17 +179,18 @@ public interface Store {
                 c.setAutoCommit(false);
                 active.set(c);
                 try{return action.get();}
-                finally{active.remove();c.rollback();}
+                finally{active.remove();taxonomyVersion.remove();c.rollback();}
             }catch(SQLException e){throw ApiError.unavailable();}
         }
         private void markAnalytics(String bucket){
+            if(bucket.equals("fields"))taxonomyVersion.remove();
             if(affectsAnalytics(bucket)&&analyticsChanged.get()==null){
                 analyticsChanged.set(true);
                 save("meta","analytics",analyticsRevision());
             }
         }
-        private interface Query<T>{T run(Connection c)throws SQLException;}
-        private <T>T query(Query<T> fn){try{if(active.get()!=null)return fn.run(active.get());try(var c=connect()){return fn.run(c);}}
+        interface Query<T>{T run(Connection c)throws SQLException;}
+        <T>T query(Query<T> fn){try{if(active.get()!=null)return fn.run(active.get());try(var c=connect()){return fn.run(c);}}
             catch(SQLException ex){throw ApiError.unavailable();}}
         @Override public D find(String b,String id){return query(c->{try(var p=c.prepareStatement("SELECT payload FROM asap_document WHERE bucket=? AND id=?")){
             p.setString(1,b);p.setString(2,id);try(var r=p.executeQuery()){return r.next()?Json.read(r.getBytes(1)):null;}
@@ -138,15 +207,46 @@ public interface Store {
             }
             return out;
         }});}
+        @Override public Map<String,D> findMany(String bucket,Collection<String> ids){
+            if(ids.isEmpty())return Map.of();
+            return query(c->{
+                var keys=new ArrayList<>(new LinkedHashSet<>(ids));
+                var found=new HashMap<String,D>();
+                for(int start=0;start<keys.size();start+=500){
+                    var page=keys.subList(start,Math.min(start+500,keys.size()));
+                    String slots=String.join(",",Collections.nCopies(page.size(),"?"));
+                    try(var p=c.prepareStatement("SELECT id,payload FROM asap_document WHERE bucket=? AND id IN ("+slots+")")){
+                        p.setString(1,bucket);
+                        for(int i=0;i<page.size();i++)p.setString(i+2,page.get(i));
+                        try(var r=p.executeQuery()){while(r.next())found.put(r.getString(1),Json.read(r.getBytes(2)));}
+                    }
+                }
+                return found;
+            });
+        }
         @Override public List<D> possibleAuthorRecords(String scholarId,List<String> aliases){
-            var ids=new ArrayList<>(aliases);ids.add(scholarId);
-            String filter=String.join(" OR ",Collections.nCopies(ids.size(),"JSON_CONTAINS(payload,JSON_OBJECT('scholarId',?),'$.authors')"));
-            return query(c->{try(var p=c.prepareStatement("SELECT payload FROM asap_document WHERE bucket='achievements' AND ("+filter+") ORDER BY id")){
-                for(int i=0;i<ids.size();i++)p.setString(i+1,ids.get(i));
-                var rows=new ArrayList<D>();
-                try(var r=p.executeQuery()){while(r.next())rows.add(Json.read(r.getBytes(1)));}
-                return rows;
-            }});
+            return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM (SELECT DISTINCT work_id FROM asap_work_author WHERE scholar_id=?) a "+
+                "JOIN asap_document d ON d.bucket='achievements' AND d.id=a.work_id ORDER BY a.work_id",scholarId));
+        }
+        @Override public List<D> scholarsBy(String value,boolean orcid,boolean visibleOnly){
+            String sql="SELECT d.payload FROM asap_scholar s JOIN asap_document d ON d.bucket='scholars' AND d.id=s.scholar_id WHERE "+
+                (visibleOnly?"s.visible=1 AND ":"");
+            return query(c->orcid?SqlCatalog.docs(c,sql+"s.orcid=? LIMIT 2",value):
+                SqlCatalog.docs(c,sql+"(s.normalized_name=? OR s.short_name=?) ORDER BY s.scholar_id LIMIT 20",value,value));
+        }
+        @Override public D portalFor(String id){
+            return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM asap_portal p JOIN asap_document d ON d.bucket='portals' "+
+                "AND d.id=p.portal_id WHERE p.scholar_id=? LIMIT 1",id).stream().findFirst().orElse(null));
+        }
+        @Override public D duplicate(String dedup,String kind,String title,long year){
+            return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM asap_work w JOIN asap_document d ON d.bucket='achievements' "+
+                "AND d.id=w.work_id WHERE w.dedup_key=? OR w.title_key=? ORDER BY w.work_id LIMIT 1",
+                dedup,SqlCatalog.titleKey(kind,title,year)).stream().findFirst().orElse(null));
+        }
+        @Override public List<D> due(long now,int limit){
+            return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM (SELECT event_id,due_at FROM asap_index_due "+
+                "WHERE due_at<=? ORDER BY due_at,event_id LIMIT ?) e JOIN asap_document d ON d.bucket='indexEvents' "+
+                "AND d.id=e.event_id ORDER BY e.due_at,e.event_id",now,limit));
         }
         @Override public List<Entry> after(String b,String cursor,int limit){return query(c->{try(var p=c.prepareStatement(
             "SELECT id,payload FROM asap_document WHERE bucket=? AND id>? ORDER BY id LIMIT ?")){
@@ -157,10 +257,10 @@ public interface Store {
         }});}
         @Override public void save(String b,String i,D doc){tx(()->query(c->{try(var p=c.prepareStatement(
                 "INSERT INTO asap_document(bucket,id,payload) VALUES (?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)")){
-            p.setString(1,b);p.setString(2,i);p.setString(3,Json.stringify(doc));p.executeUpdate();markAnalytics(b);return null;
+            p.setString(1,b);p.setString(2,i);p.setString(3,Json.stringify(doc));p.executeUpdate();SqlCatalog.save(c,b,i,doc);markAnalytics(b);return null;
         }}));}
         @Override public void delete(String b,String i){tx(()->query(c->{try(var p=c.prepareStatement("DELETE FROM asap_document WHERE bucket=? AND id=?")){
-            p.setString(1,b);p.setString(2,i);if(p.executeUpdate()>0)markAnalytics(b);return null;
+            p.setString(1,b);p.setString(2,i);if(p.executeUpdate()>0){SqlCatalog.delete(c,b,i);markAnalytics(b);}return null;
         }}));}
     }
 }

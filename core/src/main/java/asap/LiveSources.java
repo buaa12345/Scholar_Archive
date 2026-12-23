@@ -134,7 +134,9 @@ final class LiveSources {
             "journalOrConference",row.o("primary_location").o("source").get("display_name"));
         if(!kws.isEmpty())paper.put("keywords",kws);
         return d("sourceIdentifier",key,"type","PAPER","title",row.s("display_name"),"year",row.n("publication_year"),"sourceUpdatedAt",row.get("updated_date"),
-            "authors",authors,"fields",mapped,"paper",paper,
+            "authors",authors,"institutions",row.rows("authorships").stream().limit(80)
+                .flatMap(a->a.rows("institutions").stream()).map(i->i.s("display_name"))
+                .filter(name->!name.isBlank()).distinct().limit(80).toList(),"fields",mapped,"paper",paper,
             "source",d("name","OpenAlex","recordUrl",key.matches("W\\d+")?"https://openalex.org/"+key:null));
     }
     static D dblp(D hit){

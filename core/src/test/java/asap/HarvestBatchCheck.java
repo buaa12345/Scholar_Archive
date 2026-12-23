@@ -48,7 +48,7 @@ public final class HarvestBatchCheck {
                 continue;
             }
             records.add(d("type","PAPER","sourceIdentifier","checkpoint-"+i,"updatedAt","2026-11-28T09:00:00Z","year",2025,
-                "title","Checkpoint fixture "+i,"isSimulated",true,"authors",List.of("Fixture Contributor"),"fields",List.of("F1"),
+                "title","Checkpoint fixture "+i,"isSimulated",true,"authors",List.of("Fixture Contributor"),"fields",List.of(i==0?"F0701":"UNKNOWN"),"institutions",List.of("BUAA"),
                 "paper",d("doi","10.4242/checkpoint-"+i,"publicationYear",2025)));
         }
         D source=d("sourceId",SOURCE,"name","Checkpoint fixture","enabled",true,"whitelistStatus","APPROVED",
@@ -56,7 +56,7 @@ public final class HarvestBatchCheck {
         var staged=ImportFiles.stage(new Wire.Part("file","test.json","application/json",Json.bytes(records)),KEY,source,objects);
         require(staged.count()==2000&&staged.batches()==2,"Expected two 1,000-row batches");
         store.save("sources",SOURCE,source);
-        store.save("fields","F1",d("fieldId","F1","name","Fixture Field"));
+        catalog.initializeClassification();
         store.save("imports",IMPORT,d("objectKey",KEY,"batchCount",staged.batches()));
         harvest.save(d("taskId",TASK,"version",1,"status","PENDING","phase","WAITING","requested",true,"sourceId",SOURCE,
             "scopeKey","fixture-scope","importMaterialId",IMPORT,"createdAt",time(),"mode","FULL","scope",d("types",List.of("PAPER"))));
@@ -81,6 +81,13 @@ public final class HarvestBatchCheck {
             done.n("filteredCount")==1998&&done.n("indexedCount")==2,"Retry replayed or skipped committed work.");
         require(store.find("watermarks","fixture-scope").n("sourceWatermark")>0,"Index-confirmed watermark is missing");
 
+        D report=harvest.report(done,d());
+        require(report.o("qualitySummary").n("unclassifiedCount")==1,"Wrong unclassified count after retry");
+        require(store.all("governance").size()==1&&store.all("governance").get(0).rows("warnings").get(0).s("code").equals("UNCLASSIFIED"),
+            "Unexpected entity review for a valid discipline or institution alias");
+        D math=catalog.published().stream().filter(r->r.s("title").endsWith(" 0")).findFirst().orElseThrow();
+        require(math.rows("fields").get(0).s("fieldId").equals("F0701")&&math.rows("institutions").get(0).s("institutionId").equals("I-BUAA"),
+            "Math field or institution did not survive governance");
         D first=catalog.published().get(0);
         String id=first.s("achievementId");
         store.delete("searchIndex",id);

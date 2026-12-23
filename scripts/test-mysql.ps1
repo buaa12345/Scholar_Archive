@@ -1,5 +1,6 @@
 param([string]$MysqlBin='D:/MySQL/MySQL Server 8.0/bin',[string]$Scratch,[ValidateRange(1024,65535)][int]$Port=4337,
-  [ValidateRange(0,60000)][int]$PortOffset=0,[string]$BuildDirectory='.runtime')
+  [ValidateRange(0,60000)][int]$PortOffset=0,[string]$BuildDirectory='.runtime',
+  [ValidateRange(0,10000000)][int]$DemoRows=0,[switch]$LoadOnly)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
 $mysql=(Resolve-Path -LiteralPath (Join-Path $MysqlBin 'mysql.exe')).Path
@@ -51,7 +52,17 @@ try{
     Write-Output 'PASS native MySQL schema and manual-source migration SQL (not Flyway execution).'
     $env:ASAP_DB_URL="jdbc:mysql://127.0.0.1:${Port}/asap_test?sslMode=DISABLED&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai"
     $env:ASAP_DB_USER='asap_demo';$env:ASAP_DB_PASSWORD=$dbpass
-    & (Join-Path $PSScriptRoot 'local.ps1') -Test -UseMySql -PortOffset $PortOffset -BuildDirectory $BuildDirectory
+    if($DemoRows -gt 0){
+        & (Join-Path $PSScriptRoot 'local.ps1') -UseMySql -PortOffset $PortOffset -BuildDirectory $BuildDirectory -DemoRows $DemoRows -LoadOnly:$LoadOnly
+    }else{
+        # Pre-v4 row in the disposable database. It must be backfilled without becoming public.
+        & $mysql @clientArgs --execute="INSERT INTO asap_document VALUES ('scholars','S-legacy',JSON_OBJECT('scholarId','S-legacy','name','LegacyHiddenFixture','visibility','PRIVATE','fieldIds',JSON_ARRAY('F0701')))"
+        if($LASTEXITCODE -ne 0){throw 'Legacy fixture creation failed.'}
+        & (Join-Path $PSScriptRoot 'local.ps1') -Test -UseMySql -PortOffset $PortOffset -BuildDirectory $BuildDirectory
+        $linked=& $mysql @clientArgs --execute="SELECT COUNT(*) FROM asap_scholar s JOIN asap_scholar_field f USING(scholar_id) WHERE s.scholar_id='S-legacy' AND s.visible=0 AND f.field_id='F0701'"
+        if($LASTEXITCODE -ne 0 -or $linked -ne '1'){throw 'Catalog migration missed a private legacy row.'}
+        Write-Output 'PASS V4 backfill and private scholar visibility.'
+    }
 }finally{
     if($ready){try{& $mysql @clientArgs --execute='SHUTDOWN' 2>$null | Out-Null; if($p){$p.WaitForExit(4500)|Out-Null}}catch{}}
     if($p -and !$p.HasExited){try{$p.Kill($true);$p.WaitForExit(5000)|Out-Null}catch{}}

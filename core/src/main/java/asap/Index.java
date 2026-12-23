@@ -133,6 +133,31 @@ public interface Index {
                 "paperKeywords",Analytics.keywords(record),"sourceAuthority",sourceAuthority(record),
                 "completeness",completeness(record),"isSimulated",Governance.simulated(record));
         }
+        Analytics.Counts summary(){
+            D body=d("size",0,"track_total_hits",true,
+                "query",d("bool",d("must_not",List.of(d("term",d("isWithdrawn",true))))),
+                "aggs",d("types",d("terms",d("field","type","size",4),
+                    "aggs",d("years",d("terms",d("field","year","missing",0,"size",1102),
+                        "aggs",d("citations",d("sum",d("field","citationCount"))))))));
+            var response=request("POST",indexPath()+"/_search",body);
+            if(response.statusCode()!=200)throw ApiError.unavailable();
+            return parseSummary(Json.read(response.body()));
+        }
+        static Analytics.Counts parseSummary(D reply){
+            D types=reply.o("aggregations").o("types");
+            if(reply.b("timed_out")||reply.o("_shards").n("failed")>0||types.n("sum_other_doc_count")>0||
+                !types.containsKey("buckets"))throw ApiError.unavailable();
+            var counts=new Analytics.Counts();
+            for(D type:types.rows("buckets")){
+                D years=type.o("years");
+                if(!Records.TYPES.contains(type.s("key"))||years.n("sum_other_doc_count")>0)throw ApiError.unavailable();
+                for(D bucket:years.rows("buckets"))
+                    counts.add(type.s("key"),bucket.n("key"),bucket.n("doc_count"),bucket.o("citations").n("value"));
+            }
+            D total=reply.o("hits").o("total");
+            if(!total.s("relation").equals("eq")||total.n("value")!=counts.count)throw ApiError.unavailable();
+            return counts;
+        }
         List<String> relatedCandidates(D origin){
             var matching=new ArrayList<D>();
             String content=clean(origin.s("title")+" "+String.join(" ",Analytics.keywords(origin)),300);

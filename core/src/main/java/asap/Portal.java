@@ -137,7 +137,7 @@ public final class Portal {
                 }
                 if(!old.s("orcidVerificationId").isBlank()){
                     String orcid=store.require("proof",old.s("orcidVerificationId")).s("orcid");
-                    if(store.all("scholars").stream().anyMatch(other->!other.s("scholarId").equals(s.s("scholarId"))&&Evidence.canonicalOrcid(other.s("orcid")).equals(orcid)))
+                    if(store.scholarsBy(orcid,true,false).stream().anyMatch(other->!other.s("scholarId").equals(s.s("scholarId"))))
                         throw ApiError.conflict("ORCID is already linked to another profile.");
                     store.save("scholars",s.s("scholarId"),s.with("orcid","https://orcid.org/"+orcid,"isPublic",true,"updatedAt",time()));
                 }else if(creation(old))store.save("scholars",s.s("scholarId"),s.with("isPublic",true,"updatedAt",time()));

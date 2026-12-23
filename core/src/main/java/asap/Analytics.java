@@ -2,7 +2,7 @@ package asap;
 
 import java.util.*;
 import java.util.function.Function;
-import java.util.stream.Collectors;
+import java.util.stream.*;
 import static asap.Json.*;
 
 final class Analytics {
@@ -10,17 +10,17 @@ final class Analytics {
     private static final List<String> FILTERS = List.of("yearFrom","yearTo","types","dataScope","fieldIds","institutionIds","sources");
     private final Store store;
     private final Records records;
-    private final boolean compactFacts;
+    private final Index.Css css;
     private volatile Snapshot current;
 
     Analytics(Discovery discovery){
         store=discovery.store;
         records=discovery.records;
-        compactFacts=discovery.index instanceof Index.Css;
+        css=discovery.index instanceof Index.Css remote?remote:null;
     }
 
-    private record Snapshot(String revision, String asOf, String classification, String legacyClassification, List<D> rows,
-                            Map<String,D> fields, Map<String,D> institutions, Map<String,D> scholars,
+    private record Snapshot(String revision, String asOf, String classification, String legacyClassification, Iterable<D> rows,
+                            Map<String,D> fields, Map<String,D> institutions, java.util.function.Supplier<Map<String,D>> scholars,
                             Map<String,D> results) {
         D metadata(D payload, D filters){
             return payload.with("scope","Published public records","dataScope",filters.s("dataScope","ALL"),
@@ -31,8 +31,8 @@ final class Analytics {
             D found=results.get(key);
             if(found!=null)return found;
             D calculated=compute.get();
-            results.put(key,calculated);
-            return calculated;
+            D previous=results.putIfAbsent(key,calculated);
+            return previous==null?calculated:previous;
         }
     }
 
@@ -57,25 +57,23 @@ final class Analytics {
                 var results=Collections.synchronizedMap(new LinkedHashMap<String,D>(32,.75f,true){
                     @Override protected boolean removeEldestEntry(Map.Entry<String,D> entry){return size()>64;}
                 });
-                // Each stored row represents a canonical ID. Retain the uniqueness rule even for older stores.
-                List<D> facts=compactFacts?store.project("achievements",Analytics::publicFact):records.published();
-                List<D> published=new ArrayList<>(lookup(facts,"achievementId").values());
-                return new Snapshot(revision,time(),classification,legacy,List.copyOf(published),fields,
-                    lookup(store.all("institutions"),"institutionId"),
-                    lookup(store.all("scholars").stream().filter(Records::visible).toList(),"scholarId"),results);
+                Iterable<D> rows=()->stream(store.scan("achievements")).filter(Records::visible).iterator();
+                // Default SQL dashboards never need the full scholar dictionary.
+                var scholars=new java.util.function.Supplier<Map<String,D>>(){
+                    private Map<String,D> visible;
+                    public synchronized Map<String,D> get(){
+                        if(visible==null)visible=lookup(store.project("scholars",r->Records.visible(r)?
+                            r.select("scholarId","name","institutionIds"):null),"scholarId");
+                        return visible;
+                    }
+                };
+                return new Snapshot(revision,time(),classification,legacy,rows,fields,
+                    lookup(store.all("institutions"),"institutionId"),scholars,results);
             });
             return current;
         }
     }
-    private static D publicFact(D row){
-        if(!Records.visible(row))return null;
-        return row.select("achievementId","type","version","updatedAt","_classificationVersion","_analyticsSourceId","_analyticsSourceRule")
-            .with("year",Records.year(row),"isSimulated",Governance.simulated(row),"source",row.o("source").select("name"),
-                "authors",row.rows("authors").stream().filter(a->!a.s("scholarId").isBlank()).map(a->a.select("scholarId")).toList(),
-                "institutions",row.rows("institutions").stream().map(a->a.select("institutionId")).toList(),
-                "fields",row.rows("fields").stream().map(a->a.select("fieldId")).toList(),
-                "paper",row.o("paper").select("citationCount","keywords"));
-    }
+    private static Stream<D> stream(Iterable<D> rows){return StreamSupport.stream(rows.spliterator(),false);}
 
     private static Map<String,D> lookup(List<D> rows,String id){
         var byId=new TreeMap<String,D>();
@@ -87,18 +85,16 @@ final class Analytics {
             .map(f->f.select("fieldId","parentId","name","version")).toList()).substring(0,16);
     }
 
-    // The online service warms and saves a complete default dashboard. Filtered reports are cached
-    // against the same immutable inputs. An older worker cannot publish over a newer revision.
+    // A repeatable read covers every cursor page. Publish only if the source revision is still current.
     void warm(){
-        Snapshot s=snapshot();
-        D stored=store.find("statsSnapshot","dashboard");
-        if(matches(s,stored)){
-            s.results.put("getStatsDashboard"+signature(d()),stored);
-            return;
-        }
-        D payload=s.cached("getStatsDashboard"+signature(d()),()->dashboard(s,d()));
-        store.tx(()->{
-            if(revision().equals(s.revision))store.save("statsSnapshot","dashboard",payload);
+        D payload=store.readSnapshot(()->{
+            D saved=store.find("statsSnapshot","dashboard");
+            if(matches(revision(),saved))return null;
+            Snapshot s=snapshot();
+            return s.cached("getStatsDashboard"+signature(d()),()->dashboard(s,d(),css));
+        });
+        if(payload!=null)store.tx(Store.Scope.STATISTICS,()->{
+            if(matches(revision(),payload))store.save("statsSnapshot","dashboard",payload);
             return null;
         });
     }
@@ -108,30 +104,35 @@ final class Analytics {
     }
 
     D report(String op,D q){
-        boolean defaultDashboard=op.equals("getStatsDashboard")&&q.isEmpty();
         Snapshot previous=current;
-        Snapshot s;
-        try{s=snapshot();}
+        try{return store.readSnapshot(()->compute(op,q));}
         catch(ApiError failure){
-            if(failure.status()==503&&previous!=null&&defaultDashboard){
+            if(failure.status()==503&&previous!=null&&op.equals("getStatsDashboard")&&q.isEmpty()){
                 D ready=previous.results.get("getStatsDashboard"+signature(d()));
                 if(ready!=null)return ready.with("stale",true);
             }
             throw failure;
         }
-        if(op.equals("getCoauthorNetwork")&&!q.s("scholarId").isBlank()&&!s.scholars.containsKey(Records.scholarId(q.s("scholarId"))))
-            throw ApiError.missing();
-        // A matching complete snapshot can be reused after an online service restart.
-        if(defaultDashboard)return s.cached(op+signature(q),()->{
+    }
+    private D compute(String op,D q){
+        boolean firstPage=q.n("fieldPage")<=1&&q.n("institutionPage")<=1&&(q.n("pageSize")==0||q.n("pageSize")==12);
+        if((op.equals("getStatsDashboard")&&firstPage||op.equals("getStatsOverview"))&&filters(q).isEmpty()){
             D saved=store.find("statsSnapshot","dashboard");
-            return matches(s,saved)?saved:dashboard(s,q);
-        });
+            if(matches(revision(),saved)){
+                if(op.equals("getStatsDashboard"))return saved;
+                saved.remove("fields");saved.remove("institutions");
+                return saved;
+            }
+        }
+        Snapshot s=snapshot();
+        if(op.equals("getCoauthorNetwork")&&!q.s("scholarId").isBlank()&&!Records.visible(store.find("scholars",Records.scholarId(q.s("scholarId")))))
+            throw ApiError.missing();
         return s.cached(op+signature(q),()->switch(op){
-            case "getStatsDashboard"->dashboard(s,q);
-            case "getStatsOverview"->s.metadata(overview(s,select(s,q)),filters(q));
-            case "getFieldStats"->s.metadata(Records.page(rank(s,select(s,q),false),q),filters(q));
+            case "getStatsDashboard"->dashboard(s,q,null);
+            case "getStatsOverview"->s.metadata(rollup(s,q,null).overview(),filters(q));
+            case "getFieldStats"->s.metadata(Records.page(rank(s,rollup(s,q,null).fields,false),q),filters(q));
             case "getInstitutionStats"->{
-                var list=rank(s,select(s,q.with("q","")),true).stream()
+                var list=rank(s,rollup(s,q.with("q",""),null).institutions,true).stream()
                     .filter(r->includes(r.s("name")+" "+r.s("institutionId")+" "+
                         Discovery.LABELS.getOrDefault(r.s("institutionId"),""),q.s("q"))).toList();
                 yield s.metadata(Records.page(list,q),filters(q).with("q",q.s("q")));
@@ -141,13 +142,14 @@ final class Analytics {
             default->throw ApiError.missing();
         });
     }
-    private static boolean matches(Snapshot s,D saved){
-        return saved!=null&&saved.s("dataVersion").equals(s.revision)&&saved.s("algorithmVersion").equals(ALGORITHM);
+    private static boolean matches(String revision,D saved){
+        return saved!=null&&saved.s("dataVersion").equals(revision)&&saved.s("algorithmVersion").equals(ALGORITHM);
     }
 
     private static D filters(D q){return q.select(FILTERS.toArray(String[]::new));}
-    private static List<D> select(Snapshot s,D q){
-        return Discovery.filtered(s.rows,q,Discovery.expanded(q.ids("fieldIds"),s.fields.values()),false);
+    private static Iterable<D> select(Snapshot s,D q){
+        var fields=Discovery.expanded(q.ids("fieldIds"),s.fields.values());
+        return ()->Discovery.matching(stream(s.rows),q,fields).iterator();
     }
     private static Set<String> ids(D row,String group,String key){
         return row.rows(group).stream().map(r->r.s(key)).filter(id->!id.isBlank())
@@ -168,43 +170,48 @@ final class Analytics {
     private static String label(Map<String,D> catalog,String id){
         return catalog.containsKey(id)?catalog.get(id).s("name",id):id;
     }
-    private static class Counts {
+    static class Counts {
         long count,citations,undated;
         final Map<String,Long> types=new HashMap<>();
         final Map<Long,Long> years=new TreeMap<>();
 
         void add(D row){
-            count++;
-            citations+=citations(row);
-            types.merge(row.s("type"),1L,Long::sum);
-            long year=Records.year(row);
-            if(year>0)years.merge(year,1L,Long::sum);
-            else undated++;
+            add(row.s("type"),Records.year(row),1,Analytics.citations(row));
+        }
+        void add(String type,long year,long amount,long refs){
+            count+=amount;citations+=refs;
+            types.merge(type,amount,Long::sum);
+            if(year>0)years.merge(year,amount,Long::sum);
+            else undated+=amount;
+        }
+    }
+    static final class Rollup {
+        Counts totals=new Counts();
+        long scholarCount;
+        final Map<String,Counts> institutions=new TreeMap<>(),fields=new TreeMap<>();
+        D overview(){
+            return d("achievementCount",totals.count,"scholarCount",scholarCount,"institutionCount",institutions.size(),
+                "paperCitationCount",totals.citations,"byType",typeCounts(totals.types),"byYear",trend(totals.years),
+                "undatedCount",totals.undated,"fieldAssignments",fields.values().stream().mapToLong(c->c.count).sum(),
+                "institutionAssignments",institutions.values().stream().mapToLong(c->c.count).sum());
         }
     }
 
-    private static D overview(Snapshot s,List<D> rows){
-        var totals=new Counts();
-        var scholars=new HashSet<String>();
-        var institutions=new HashSet<String>();
-        long fieldAssignments=0,institutionAssignments=0;
-        for(D row:rows){
-            totals.add(row);
-            for(String id:authors(row))if(s.scholars.containsKey(id))scholars.add(id);
-            var recordInstitutions=institutionIds(row);
-            institutions.addAll(recordInstitutions);
-            institutionAssignments+=recordInstitutions.size();
-            fieldAssignments+=fieldIds(row).size();
+    private Rollup rollup(Snapshot s,D q,Index.Css remote){
+        if(store instanceof Store.Sql db)return db.query(c->SqlStats.aggregate(c,q,Discovery.expanded(q.ids("fieldIds"),s.fields.values()),remote));
+        var result=new Rollup();
+        var authors=new HashSet<String>();
+        for(D row:select(s,q)){
+            result.totals.add(row);
+            for(String id:authors(row))if(s.scholars.get().containsKey(id))authors.add(id);
+            for(String id:institutionIds(row))result.institutions.computeIfAbsent(id,k->new Counts()).add(row);
+            for(String id:fieldIds(row))result.fields.computeIfAbsent(id,k->new Counts()).add(row);
         }
-        return d("achievementCount",totals.count,"scholarCount",scholars.size(),"institutionCount",institutions.size(),
-            "paperCitationCount",totals.citations,"byType",typeCounts(totals.types),"byYear",trend(totals.years),
-            "undatedCount",totals.undated,"fieldAssignments",fieldAssignments,"institutionAssignments",institutionAssignments);
+        result.scholarCount=authors.size();
+        return result;
     }
 
-    private static List<D> rank(Snapshot s,List<D> rows,boolean institution){
-        Function<D,Set<String>> assignments=institution?Analytics::institutionIds:Analytics::fieldIds;
-        var groups=new TreeMap<String,Counts>();
-        for(D row:rows)for(String key:assignments.apply(row))groups.computeIfAbsent(key,k->new Counts()).add(row);
+    private static List<D> rank(Snapshot s,Map<String,Counts> groups,boolean institution){
         var sorted=groups.entrySet().stream()
             .sorted(Comparator.<Map.Entry<String,Counts>>comparingLong(e->e.getValue().count).reversed().thenComparing(Map.Entry::getKey))
             .toList();
@@ -223,12 +230,12 @@ final class Analytics {
         return items;
     }
 
-    private static D dashboard(Snapshot s,D q){
-        var rows=select(s,q);
+    private D dashboard(Snapshot s,D q,Index.Css remote){
+        var summary=rollup(s,q,remote);
         var page=d("pageSize",q.n("pageSize")>0?q.n("pageSize"):12);
-        var fields=Records.page(rank(s,rows,false),page.with("page",Math.max(1,q.n("fieldPage"))));
-        var institutions=Records.page(rank(s,rows,true),page.with("page",Math.max(1,q.n("institutionPage"))));
-        return s.metadata(overview(s,rows).with("fields",fields,"institutions",institutions),filters(q));
+        var fields=Records.page(rank(s,summary.fields,false),page.with("page",Math.max(1,q.n("fieldPage"))));
+        var institutions=Records.page(rank(s,summary.institutions,true),page.with("page",Math.max(1,q.n("institutionPage"))));
+        return s.metadata(summary.overview().with("fields",fields,"institutions",institutions),filters(q));
     }
 
     private record Period(long start,long end){
@@ -249,7 +256,7 @@ final class Analytics {
                                 Map<TopicPair,Long> cooccurrence) {}
     private record TopicPair(String first,String second){}
 
-    private static PeriodCounts periodCounts(List<D> rows,Period years,String classification,Set<String> selectedFields,
+    private static PeriodCounts periodCounts(Iterable<D> rows,Period years,String classification,Set<String> selectedFields,
                                              String keyword,boolean collectTopics){
         long total=0,papers=0;
         Set<String> sources=new TreeSet<>(),coverage=new TreeSet<>(),versions=new TreeSet<>(),rules=new TreeSet<>();
@@ -313,11 +320,13 @@ final class Analytics {
     private static D hotTopics(Snapshot s,D q){
         Set<String> domain=Discovery.expanded(q.s("fieldId").isBlank()?q.ids("fieldIds"):List.of(q.s("fieldId")),s.fields.values());
         var base=select(s,q.with("yearFrom",0,"yearTo",0));
-        var relevant=base.stream().filter(r->domain.isEmpty()||!Collections.disjoint(domain,fieldIds(r))).toList();
-        long latest=relevant.stream().mapToLong(Records::year).filter(y->y>=1000).max().orElse(java.time.Year.now().getValue());
+        Iterable<D> relevant=()->stream(base).filter(r->domain.isEmpty()||!Collections.disjoint(domain,fieldIds(r))).iterator();
+        var range=q.n("yearTo")>0?new LongSummaryStatistics():
+            stream(relevant).mapToLong(Records::year).filter(y->y>=1000).summaryStatistics();
+        long latest=range.getCount()==0?java.time.Year.now().getValue():range.getMax();
         long end=q.n("yearTo")>0?q.n("yearTo"):q.n("yearFrom")>0?Math.max(q.n("yearFrom"),latest):latest;
         long start=q.n("yearFrom")>0?q.n("yearFrom"):q.n("yearTo")>0||q.b("compareLatest")?end:
-            relevant.stream().mapToLong(Records::year).filter(y->y>=1000&&y<=end).min().orElse(end);
+            range.getCount()==0?end:range.getMin();
         var now=new Period(start,end);
         long from=q.n("previousYearFrom"),to=q.n("previousYearTo");
         if((from==0)!=(to==0)||from>to)throw ApiError.field("previousYearFrom","Provide both years of an ordered comparison window.");
@@ -354,15 +363,14 @@ final class Analytics {
             "sourceCoverage",counts.coverage,"classificationVersions",counts.versions,"ruleVersions",counts.rules);
     }
 
-    private record Edge(String first,String second){}
-    private static D network(Snapshot s,D q){
-        String focus=Records.scholarId(q.s("scholarId")),field=q.s("fieldId");
-        if(focus.isBlank()&&field.isBlank()&&q.ids("fieldIds").isEmpty())throw ApiError.field("scholarId","Provide a scholar or field.");
+    record Edge(String first,String second){}
+    record Graph(Map<String,Long> weights,Map<Edge,Long> edges,long nodeTotal,long edgeTotal){}
+    private static Graph localGraph(Snapshot s,D q,String focus,String field){
         Map<Edge,Long> edges=new HashMap<>();
         Map<String,Long> weights=new HashMap<>();
         for(D row:select(s,q)){
             if(!field.isBlank()&&!fieldIds(row).contains(field))continue;
-            List<String> group=authors(row).stream().filter(s.scholars::containsKey).toList();
+            List<String> group=authors(row).stream().filter(s.scholars.get()::containsKey).toList();
             if(!focus.isBlank()&&!group.contains(focus))continue;
             for(int i=0;i<group.size();i++){
                 String a=group.get(i);
@@ -370,7 +378,16 @@ final class Analytics {
                 for(int j=i+1;j<group.size();j++)edges.merge(new Edge(a,group.get(j)),1L,Long::sum);
             }
         }
+        return new Graph(weights,edges,weights.size(),edges.size());
+    }
+    private D network(Snapshot s,D q){
+        String focus=Records.scholarId(q.s("scholarId")),field=q.s("fieldId");
+        if(focus.isBlank()&&field.isBlank()&&q.ids("fieldIds").isEmpty())throw ApiError.field("scholarId","Provide a scholar or field.");
         long limit=q.n("limit")>0?q.n("limit"):200;
+        Graph graph=store instanceof Store.Sql db?db.query(c->SqlStats.graph(c,q,
+            Discovery.expanded(q.ids("fieldIds"),s.fields.values()),focus,field,limit)):localGraph(s,q,focus,field);
+        var weights=graph.weights;
+        var edges=graph.edges;
         var selected=weights.keySet().stream().sorted(Comparator.<String>comparingInt(id->focus.equals(id)?0:1)
             .thenComparing(Comparator.<String>comparingLong(weights::get).reversed()).thenComparing(Function.identity())).limit(limit).toList();
         Set<String> visible=new HashSet<>(selected);
@@ -385,16 +402,17 @@ final class Analytics {
             neighbors.get(e.second).put(e.first,edge.getValue());
         }
         Map<String,String> groups=communities(neighbors);
+        var profiles=store.findMany("scholars",selected);
         var nodes=selected.stream().map(id->{
-            D scholar=s.scholars.get(id);
+            D scholar=profiles.get(id);
             String institution=scholar.ids("institutionIds").stream().findFirst().orElse("");
             int degree=neighbors.get(id).size();
             return d("scholarId",id,"name",scholar.s("name"),"institutionName",institution.isBlank()?null:label(s.institutions,institution),
                 "weight",weights.get(id),"degree",degree,"degreeCentrality",share(degree,selected.size()-1),"communityId",groups.get(id));
         }).toList();
         var links=shown.stream().map(e->d("sourceScholarId",e.getKey().first,"targetScholarId",e.getKey().second,"weight",e.getValue())).toList();
-        return s.metadata(d("nodes",nodes,"edges",links,"truncated",weights.size()>nodes.size()||edges.size()>links.size(),
-            "nodeTotal",weights.size(),"edgeTotal",edges.size()),filters(q).with("scholarId",focus,"fieldId",field));
+        return s.metadata(d("nodes",nodes,"edges",links,"truncated",graph.nodeTotal>nodes.size()||graph.edgeTotal>links.size(),
+            "nodeTotal",graph.nodeTotal,"edgeTotal",graph.edgeTotal),filters(q).with("scholarId",focus,"fieldId",field));
     }
 
     // Weighted label propagation with a stable update order and a bounded number of passes.
@@ -417,8 +435,10 @@ final class Analytics {
     }
 
     D related(String id,long limit){
-        Snapshot s=snapshot();
-        D origin=s.rows.stream().filter(r->r.s("achievementId").equals(id)).findFirst().orElseThrow(ApiError::missing);
-        return s.cached("related:"+id+":"+limit,()->Recommendations.related(origin,s.rows,s.scholars.keySet(),limit));
+        return store.readSnapshot(()->{
+            Snapshot s=snapshot();
+            D origin=records.achievement(id);
+            return s.cached("related:"+id+":"+limit,()->Recommendations.related(origin,s.rows,s.scholars.get().keySet(),limit));
+        });
     }
 }

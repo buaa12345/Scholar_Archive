@@ -47,9 +47,10 @@ final class Recommendations {
         return intersection==0?0:intersection/(double)(a.size()+b.size()-intersection);
     }
 
-    static D related(D origin,List<D> publicRows,Set<String> publicScholars,long limit){
+    static D related(D origin,Iterable<D> publicRows,Set<String> publicScholars,long limit){
         Features base=features(origin,publicScholars);
-        List<Match> matches=new ArrayList<>();
+        var order=Comparator.comparingDouble(Match::score).reversed().thenComparing(m->m.record.s("achievementId"));
+        var matches=new PriorityQueue<Match>(order.reversed());
         for(D row:publicRows){
             if(row.s("achievementId").equals(origin.s("achievementId")))continue;
             Features candidate=features(row,publicScholars);
@@ -62,9 +63,9 @@ final class Recommendations {
             double citations=row.s("type").equals("PAPER")?Math.max(0,row.o("paper").n("citationCount")):0;
             double popularity=Math.min(1,Math.log1p(citations)/Math.log1p(1000));
             matches.add(new Match(row,.82*content+.11*authors+.05*fields+.02*popularity,List.copyOf(reasons)));
+            if(matches.size()>limit)matches.poll();
         }
-        var ranked=matches.stream().sorted(Comparator.comparingDouble(Match::score).reversed()
-            .thenComparing(m->m.record.s("achievementId"))).limit(limit).toList();
+        var ranked=matches.stream().sorted(order).toList();
         var items=ranked.stream().map(m->Records.summary(m.record)).toList();
         var explanations=ranked.stream().map(m->d("achievementId",m.record.s("achievementId"),"reasons",m.reasons)).toList();
         return d("items",items,"explanations",explanations,"algorithmVersion","related-content-1");

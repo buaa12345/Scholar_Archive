@@ -39,6 +39,7 @@ public final class Api implements AutoCloseable {
         this.settings=settings;contract=new Contract(settings.contract());store=Store.open(settings);blobs=objects;auth=new Auth(store,settings,passwords);
         records=new Records(store,settings);
         if(settings.role()==ONLINE){auth.seed();records.seed();records.initializeClassification();}
+        else if(settings.role()==DATA_EXECUTOR)ReferenceData.install(store);
         index=Index.open(settings,store);
         if(settings.role()==DATA_EXECUTOR&&index instanceof Index.Css css&&Settings.on("ASAP_CSS_INITIALIZE",false))css.initialize();
         evidence=new Evidence(store,records,blobs,auth,settings,mail);
@@ -102,7 +103,7 @@ public final class Api implements AutoCloseable {
         String key=c.req.h("Idempotency-Key");
         if(!key.matches("[!-~]{16,128}"))throw ApiError.field("Idempotency-Key","Use 16–128 visible characters.");
         String slot=sha(c.account()+"|"+c.req.method()+"|"+c.req.path()+"|"+key),sig=signature(c.body);
-        return store.tx(()->{
+        return store.tx(AUTH.contains(c.op)?Store.Scope.IDENTITY:Store.Scope.CATALOG,()->{
             D previous=store.find("idempotency",slot);
             if(previous!=null&&previous.n("expires")>Auth.epoch()){
                 if(!previous.s("signature").equals(sig))throw ApiError.of(40903,"This idempotency key was used with a different request.");

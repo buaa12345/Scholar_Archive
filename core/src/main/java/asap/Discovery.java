@@ -34,18 +34,22 @@ public final class Discovery {
         return filtered(rows,q,expanded(q.ids("fieldIds")),search);
     }
     static List<D> filtered(List<D> rows,D q,Set<String> fields,boolean search){
-        List<String> types=q.ids("types"), inst=q.ids("institutionIds"), authors=q.ids("authorIds").stream().map(Records::scholarId).toList(), sources=q.ids("sources"),
-            coauthors=q.ids("coauthorIds").stream().map(Records::scholarId).toList();
-        String fieldBucket=q.s("fieldBucket");
         String words=lower(q.s("q"));
-        long y0=q.n("yearFrom"),y1=q.n("yearTo");
         Comparator<D> order=switch(q.s("sort",search?"updated_desc":"year_desc")){
             case "year_desc"->Comparator.<D>comparingLong(Records::year).reversed();
             case "citations_desc"->Comparator.<D>comparingLong(a->a.containsKey("citationCount")?a.n("citationCount"):a.o("paper").n("citationCount")).reversed();
             case "relevance"->Comparator.<D>comparingInt(a->includes(a.s("title"),words)?1:0).reversed();
             default->Comparator.<D,String>comparing(a->a.s("updatedAt")).reversed();
         };
-        var matched=rows.stream().filter(x->types.isEmpty()||types.contains(x.s("type"))).filter(x->y0==0||Records.year(x)>=y0)
+        return matching(rows.stream(),q,fields).sorted(order.thenComparing(x->x.s("achievementId"))).toList();
+    }
+    static java.util.stream.Stream<D> matching(java.util.stream.Stream<D> rows,D q,Set<String> fields){
+        List<String> types=q.ids("types"), inst=q.ids("institutionIds"), authors=q.ids("authorIds").stream().map(Records::scholarId).toList(), sources=q.ids("sources"),
+            coauthors=q.ids("coauthorIds").stream().map(Records::scholarId).toList();
+        String fieldBucket=q.s("fieldBucket");
+        String words=lower(q.s("q"));
+        long y0=q.n("yearFrom"),y1=q.n("yearTo");
+        return rows.filter(x->types.isEmpty()||types.contains(x.s("type"))).filter(x->y0==0||Records.year(x)>=y0)
             .filter(x->y1==0||(Records.year(x)>0&&Records.year(x)<=y1))
             .filter(x->switch(q.s("dataScope")){case "REAL"->!Governance.simulated(x);case "SIMULATED"->Governance.simulated(x);default->true;})
             .filter(x->sources.isEmpty()||sources.contains(x.o("source").s("name")))
@@ -59,7 +63,6 @@ public final class Discovery {
                 String corpus=lower(x.s("title")+" "+x.s("abstractText")+" "+join(x.rows("authors").stream().map(a->a.s("name")).toList()));
                 return Arrays.stream(words.split("\\s+")).allMatch(corpus::contains);
             });
-        return matched.sorted(order.thenComparing(x->x.s("achievementId"))).toList();
     }
     String facetLabel(String key,String id){
         if(key.equals("fields")||key.equals("institutions")){
@@ -91,6 +94,11 @@ public final class Discovery {
             "fields",records.refs("fields","fieldId",s.get("fieldIds")));
     }
     private D directory(D q){
+        if(store instanceof Store.Sql sql)return store.readSnapshot(()->{
+            D page=sql.query(c->SqlCatalog.directory(c,q));
+            return page.with("list",page.rows("list").stream().filter(Records::visible).map(this::scholarSummary)
+                .map(this::withBinding).toList());
+        });
         String word=lower(q.s("q"));String urlFree=word.replaceFirst("^https?://orcid\\.org/","").replace("-","");
         var found=store.all("scholars").stream().filter(Records::visible).map(this::scholarSummary).filter(s->{
             if(word.isBlank())return true;
@@ -98,10 +106,13 @@ public final class Discovery {
             String scope=lower(s.s("name")+" "+s.s("title")+" "+join(s.rows("fields").stream().map(f->f.s("name")+" "+LABELS.getOrDefault(f.s("fieldId"),"")).toList())
                 +" "+join(s.rows("institutions").stream().map(i->i.s("name")+" "+LABELS.getOrDefault(i.s("institutionId"),"")).toList()));
             return Arrays.stream(word.split("\\s+")).allMatch(scope::contains);
-        }).sorted(Comparator.comparing(s->s.s("name"))).map(s->{D p=records.portal(s.s("scholarId"));
-            return s.with("bindingStatus",p==null?"NO_PORTAL":p.s("bindingStatus"));
-        }).toList();
-        return Records.page(found,q);
+        }).sorted(Comparator.comparing(s->s.s("name"))).toList();
+        D page=Records.page(found,q);
+        return page.with("list",page.rows("list").stream().map(this::withBinding).toList());
+    }
+    private D withBinding(D s){
+        D p=records.portal(s.s("scholarId"));
+        return s.with("bindingStatus",p==null?"NO_PORTAL":p.s("bindingStatus"));
     }
     private List<D> profileRecords(String scholar,D portal){
         var hidden=new HashSet<>(portal==null?List.of():portal.ids("hiddenAchievements"));

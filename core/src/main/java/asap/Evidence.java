@@ -20,19 +20,31 @@ public final class Evidence {
     private final Auth auth;
     private final Settings settings;
     private final Mail mail;
-    private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6)).followRedirects(HttpClient.Redirect.NEVER).build();
-    private final String orcidClient=Settings.get("ASAP_ORCID_CLIENT_ID",""),orcidSecret=Settings.get("ASAP_ORCID_CLIENT_SECRET","");
-    private final String orcidHost=Settings.on("ASAP_ORCID_SANDBOX",false)?"https://sandbox.orcid.org":"https://orcid.org";
+    interface Exchange { D post(URI uri,String form); }
+    private final Exchange exchange;
+    private final String orcidClient,orcidSecret,orcidHost,redirectUri;
     private final SecureRandom random=new SecureRandom();
     public Evidence(Store store,Records records,ObjectsStore objects,Auth auth,Settings settings,Mail configured){
+        this(store,records,objects,auth,settings,configured,Settings.get("ASAP_ORCID_CLIENT_ID",""),
+            Settings.get("ASAP_ORCID_CLIENT_SECRET",""),Settings.on("ASAP_ORCID_SANDBOX",false),
+            Settings.get("ASAP_ORCID_REDIRECT",settings.baseUrl()+"/auth/orcid/callback"),Evidence::postToken);
+    }
+    Evidence(Store store,Records records,ObjectsStore objects,Auth auth,Settings settings,Mail configured,
+             String client,String secret,boolean sandbox,String redirect,Exchange exchange){
         this.store=store;this.records=records;this.objects=objects;this.auth=auth;this.settings=settings;
+        orcidClient=client;orcidSecret=secret;redirectUri=redirect;this.exchange=exchange;
+        orcidHost=sandbox?"https://sandbox.orcid.org":"https://orcid.org";
+        if(client.isBlank()!=secret.isBlank())throw new IllegalStateException("Set both ORCID client credentials or neither");
+        if(realOrcid()&&(!redirect.equals(settings.baseUrl()+"/auth/orcid/callback")||
+            https(redirect)==null&&(!sandbox||settings.cloud()||!Set.of("127.0.0.1","localhost").contains(URI.create(redirect).getHost()))))
+            throw new IllegalStateException("ORCID callback must use the configured portal origin and HTTPS");
         mail=configured!=null?configured:settings.cloud()?(id,to,code)->{throw ApiError.unavailable();}:
             (id,to,code)->{try{Path folder=settings.data().resolve("mail");Files.createDirectories(folder);
                 Files.writeString(folder.resolve(id+".txt"),"To: "+to+"\nSubject: Scholar Archive demo\n\n"+code+"\n",StandardOpenOption.CREATE_NEW);
             }catch(IOException e){throw ApiError.unavailable();}};
     }
     boolean realOrcid(){return !orcidClient.isBlank()&&!orcidSecret.isBlank();}
-    String callback(){return Settings.get("ASAP_ORCID_REDIRECT",settings.baseUrl()+"/auth/orcid/callback");}
+    String callback(){return redirectUri;}
     D target(String sid,String account){
         D s=store.find("scholars",Records.scholarId(sid));
         if(s!=null&&!Records.visible(s)&&s.s("createdProfileAccountId").equals(account))return s;
@@ -83,13 +95,18 @@ public final class Evidence {
         if(!valid)throw ApiError.of(41501,"Choose a PDF, JPEG or PNG with a valid file signature.");
     }
     private String orcidExchange(String code,String redirect){
+        String form="client_id="+enc(orcidClient)+"&client_secret="+enc(orcidSecret)+"&grant_type=authorization_code&code="+enc(code)+"&redirect_uri="+enc(redirect);
+        return canonicalOrcid(exchange.post(URI.create(orcidHost+"/oauth/token"),form).s("orcid"));
+    }
+    private static final HttpClient CLIENT=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6))
+        .followRedirects(HttpClient.Redirect.NEVER).build();
+    private static D postToken(URI endpoint,String form){
         try{
-            String form="client_id="+enc(orcidClient)+"&client_secret="+enc(orcidSecret)+"&grant_type=authorization_code&code="+enc(code)+"&redirect_uri="+enc(redirect);
-            var reply=client.send(HttpRequest.newBuilder(URI.create(orcidHost+"/oauth/token")).timeout(Duration.ofSeconds(8))
+            var reply=CLIENT.send(HttpRequest.newBuilder(endpoint).timeout(Duration.ofSeconds(8))
                 .header("Accept","application/json").header("Content-Type","application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form)).build(),HttpResponse.BodyHandlers.ofByteArray());
             if(reply.statusCode()!=200||reply.body().length>65536)throw ApiError.of(40002,"ORCID did not confirm this authorization.");
-            return canonicalOrcid(Json.read(reply.body()).s("orcid"));
+            return Json.read(reply.body());
         }catch(IOException|InterruptedException ex){if(ex instanceof InterruptedException)Thread.currentThread().interrupt();throw ApiError.unavailable();}
     }
     private static String enc(String arg){return URLEncoder.encode(arg,StandardCharsets.UTF_8);}
@@ -216,6 +233,7 @@ public final class Evidence {
                     throw ApiError.of(40002,"No local ORCID identity is available; upload institutional proof instead.");
                 String id=id("OA"),state=Auth.secret(24),ticket=Auth.secret(24);long expires=Auth.epoch()+600;
                 store.save("orcidAuth",id,d("account",c.account(),"family",c.actor.family(),"scholarId",sid,"state",state,"redirect",redirect,
+                    "provider",local?"local":orcidHost,"clientId",orcidClient,
                     "expires",expires,"ticketHash",sha(ticket),"used",false));
                 String provider=local?settings.baseUrl()+"/demo/orcid-consent?authorizationId="+id+"&ticket="+enc(ticket):
                     orcidHost+"/oauth/authorize?client_id="+enc(orcidClient)+"&response_type=code&scope=%2Fauthenticate&redirect_uri="+enc(redirect)+"&state="+enc(state);
@@ -226,7 +244,9 @@ public final class Evidence {
                 D s=target(sid,c.account());
                 store.tx(()->{
                     D a=store.require("orcidAuth",id);
-                    if(!a.s("account").equals(c.account())||!a.s("family").equals(c.actor.family())||!a.s("scholarId").equals(sid)||
+                    if(!a.s("provider").equals(realOrcid()?orcidHost:"local")||!a.s("clientId").equals(orcidClient)||
+                        !a.s("redirect").equals(callback())||settings.cloud()&&!realOrcid()||
+                        !a.s("account").equals(c.account())||!a.s("family").equals(c.actor.family())||!a.s("scholarId").equals(sid)||
                         !a.s("state").equals(c.body.s("state"))||!a.s("redirect").equals(c.body.s("redirectUri"))||
                         a.n("expires")<=Auth.epoch()||a.b("used")||!realOrcid()&&!a.s("codeHash").equals(sha(code)))
                         throw ApiError.of(40002,"ORCID authorization does not match this session.");
@@ -235,7 +255,7 @@ public final class Evidence {
                 String value=realOrcid()?orcidExchange(code,c.body.s("redirectUri")):canonicalOrcid(s.s("orcid"));
                 if(value.isBlank()||!canonicalOrcid(s.s("orcid")).isBlank()&&!canonicalOrcid(s.s("orcid")).equals(value))
                     throw ApiError.of(40002,"ORCID does not match the selected profile.");
-                if(store.all("scholars").stream().anyMatch(a->!a.s("scholarId").equals(sid)&&canonicalOrcid(a.s("orcid")).equals(value)))
+                if(store.scholarsBy(value,true,false).stream().anyMatch(a->!a.s("scholarId").equals(sid)))
                     throw ApiError.conflict("ORCID is linked to another profile.");
                 D proof=makeProof("ORCID",c.account(),sid,value);
                 yield at(201,d("orcidVerificationId",proof.s("id"),"verified",true,"orcid",value,"expiresAt",time(proof.n("expires")*1000)),

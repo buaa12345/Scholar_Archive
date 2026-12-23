@@ -9,7 +9,7 @@ import {useMutation} from './workflow'
 const route=useRoute(),router=useRouter()
 const authorized=computed(()=>current.value?.roles.includes('ADMIN')??false)
 const job=ref<Job|null>(null),diagnostic=ref<Diagnostic|null>(null),rows=ref<Job[]>([]),sources=ref<Source[]>([])
-interface Report {status:string;partial:boolean;durationSeconds?:number;stageCounts:{stage:string;count:number}[];outcomes?:Record<string,number>;
+interface Report {qualitySummary?:{unclassifiedCount:number};status:string;partial:boolean;durationSeconds?:number;stageCounts:{stage:string;count:number}[];outcomes?:Record<string,number>;
   errors:{recordId:string;stage:string;errorCode:string;message:string}[];errorPage:number;errorPageSize:number;errorTotal:number}
 const report=ref<Report|null>(null)
 const error=ref(''),notice=ref(''),source=ref(''),showNew=ref(false),importFile=ref<File|null>(null),busy=ref(false),jobId=ref('')
@@ -143,6 +143,7 @@ async function findJob(){if(jobId.value.trim())await router.push('/admin/tasks/'
    <p class="row"><RouterLink to="/admin/tasks">Back to jobs</RouterLink><RouterLink :to="{path:route.path,query:{report:'1'}}">Full job report</RouterLink>
      <RouterLink :to="{path:'/admin/governance',query:{taskId:job.taskId,status:'ALL'}}">Review data issues</RouterLink></p>
    <section v-if="report&&route.query.report" class="section-gap"><h2>Execution report</h2><p>{{report.partial?'In progress':'Final'}} · {{report.durationSeconds??'—'}} seconds</p>
+    <p v-if="report.qualitySummary">Unclassified records · {{report.qualitySummary.unclassifiedCount}}</p>
     <ul class="rowlist"><li v-for="stage in report.stageCounts" :key="stage.stage">{{stage.stage}} · {{stage.count}}</li></ul>
     <dl v-if="report.outcomes" class="kv"><template v-for="[key,text] in [['insertedCount','Inserted'],['updatedCount','Updated'],['linkedCount','Linked'],
       ['unchangedCount','Unchanged'],['staleCount','Older version'],['filteredCount','Out of scope'],['reviewCount','Needs entity review']]">

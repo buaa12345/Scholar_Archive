@@ -151,6 +151,7 @@ public final class HarvestWorker {
             if(latest.n("version")!=task.n("version"))return true;
             D source=harvest.source(task.s("sourceId"));governance.ensureKeys();
             List<D> versions=new ArrayList<>(batch.rows("recordVersions")),errors=new ArrayList<>(batch.rows("errors"));
+            long previousUnclassified=harvest.unclassified(task);
             Map<String,Long> counts=new HashMap<>();
             long examined=0,maxStamp=task.n("sourceWatermark");
             for(int row=(int)batch.n("skipRecords");row<data.size();row++){
@@ -161,6 +162,8 @@ public final class HarvestWorker {
                 counts.merge(result.action(),1L,Long::sum);
                 if(result.indexed())versions.add(result.record().select("achievementId","version"));
                 if(result.issue()!=null){
+                    if(result.issue().rows("warnings").stream().anyMatch(w->w.s("code").equals("UNCLASSIFIED")))
+                        counts.merge("UNCLASSIFIED",1L,Long::sum);
                     String status=result.action().equals("QUARANTINED")?"QUARANTINED":"PENDING_REVIEW";
                     store.save("governance",id,result.issue().with("id",id,"taskId",taskId,"recordId",id,"sourceId",source.s("sourceId"),
                         "status",status,"candidate",raw,"rawRef",ref,"version",1,"updatedAt",time(),
@@ -181,6 +184,7 @@ public final class HarvestWorker {
             for(var counter:Map.of("INSERTED","insertedCount","UPDATED","updatedCount","LINKED","linkedCount","UNCHANGED","unchangedCount",
                 "STALE","staleCount","QUARANTINED","quarantinedCount","FILTERED","filteredCount","REVIEW","reviewCount").entrySet())
                 update.put(counter.getValue(),task.n(counter.getValue())+counts.getOrDefault(counter.getKey(),0L));
+            update.put("unclassifiedCount",previousUnclassified+counts.getOrDefault("UNCLASSIFIED",0L));
             update.put("mergedCount",update.n("linkedCount"));
             harvest.save(update);return true;
         });
@@ -201,13 +205,20 @@ public final class HarvestWorker {
         List<D> versions=batch.rows("recordVersions");
         boolean pending=false,failed=false;
         var missing=new ArrayList<D>();
+        var acks=store.findMany("indexAcks",versions.stream().map(v->v.s("achievementId")).toList());
+        var pendingKeys=versions.stream().filter(v->{
+            D ack=acks.get(v.s("achievementId"));
+            return ack==null||ack.n("version")<v.n("version");
+        }).map(v->v.s("achievementId")+":"+v.n("version")).toList();
+        var deadEvents=store.findMany("indexDead",pendingKeys);
+        var queued=store.findMany("indexEvents",pendingKeys);
         for(D version:versions){
-            D ack=store.find("indexAcks",version.s("achievementId"));
+            D ack=acks.get(version.s("achievementId"));
             if(ack!=null&&ack.n("version")>=version.n("version"))continue;
             pending=true;
             String key=version.s("achievementId")+":"+version.n("version");
-            if(store.find("indexDead",key)!=null)failed=true;
-            else if(store.find("indexEvents",key)==null)missing.add(version.with("eventId",key,"createdAt",time()));
+            if(deadEvents.containsKey(key))failed=true;
+            else if(!queued.containsKey(key))missing.add(version.with("eventId",key,"createdAt",time()));
         }
         if(!failed&&!missing.isEmpty())return store.tx(()->{
             for(D event:missing){
@@ -231,14 +242,15 @@ public final class HarvestWorker {
             return true;
         });
     }
-    private boolean indexOne(){
-        List<D> events=store.all("indexEvents").stream().filter(x->x.n("next")<=Auth.epoch()).limit(100).toList();
+    boolean indexOne(){
+        List<D> events=store.due(Auth.epoch(),100);
         if(events.isEmpty())return false;
         var writes=new LinkedHashMap<String,Index.Mutation>();
+        var recordsById=store.findMany("achievements",events.stream().map(e->e.s("achievementId")).toList());
         for(D event:events){
             String id=event.s("achievementId");
             Index.Mutation prior=writes.get(id);
-            D record=prior==null?store.find("achievements",id):prior.record();
+            D record=prior==null?recordsById.get(id):prior.record();
             if(Records.visible(record))writes.put(id,new Index.Mutation(id,record.n("version"),record));
             else writes.put(id,new Index.Mutation(id,Math.max(event.n("version")+1,prior==null?record==null?1:record.n("version"):prior.version()),null));
         }
@@ -265,7 +277,7 @@ public final class HarvestWorker {
         return true;
     }
     private boolean repairOne(){
-        D next=store.all("governanceEvents").stream().findFirst().orElse(null);
+        D next=store.after("governanceEvents","",1).stream().map(Store.Entry::value).findFirst().orElse(null);
         if(next==null)return false;
         return store.tx(()->{
             String id=next.s("id");

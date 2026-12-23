@@ -102,6 +102,11 @@ assert.equal(quality.quarantinedCount,1)
 assert.equal(quality.reviewCount,1)
 const q=(await actions(quality,'QUARANTINED')).list[0]
 assert.equal(q.issueType,'DUPLICATE_REVIEW')
+const scored=q.candidateScores.find(candidate=>candidate.achievementId===paper.achievementId)
+assert.ok(scored?.recommendation)
+for(const metric of ['score','titleSim','authorOverlap','yearSim','venueSim','doiMatch']){
+  assert.ok(typeof scored[metric]==='number'&&scored[metric]>=0&&scored[metric]<=1,metric)
+}
 await resolve(q,'LINK',{targetAchievementId:paper.achievementId})
 const merged=await eventually(async()=>(await actions(quality,'RESOLVED')).list.find(v=>v.id===q.id),x=>x?.resolvedDecision==='LINK')
 assert.equal((await api('/admin/achievement-sources/'+paper.achievementId)).bindings.length,3)
@@ -184,6 +189,12 @@ assert.deepEqual(graph.edges.map(e=>e.weight),[1])
 assert.equal(graph.dataVersion,dashboard.dataVersion)
 assert.equal((await api('/stats/coauthor-network?fieldId=F08&'+analyticsScope,{auth:false})).edges.length,0)
 const selectedEdge=graph.edges[0]
+const single=await api('/stats/coauthor-network?fieldIds=F08&'+analyticsScope+'&limit=1&scholarId='+selectedEdge.targetScholarId,{auth:false})
+assert.equal(single.nodeTotal,2)
+assert.equal(single.edgeTotal,1)
+assert.equal(single.nodes[0].scholarId,selectedEdge.targetScholarId)
+assert.equal(single.edges.length,0)
+assert.equal(single.truncated,true)
 const pairQuery=selectedEdge.sourceScholarId+'&coauthorIds='+selectedEdge.targetScholarId
 const shared=await api('/search/achievements?'+analyticsScope+'&fieldIds=F08&coauthorIds='+pairQuery,{auth:false})
 assert.equal(shared.total,1)
@@ -208,6 +219,22 @@ assert.equal((await api('/search/achievements?'+parentFilter+'&fieldBucket=F08',
 assert.notEqual((await api('/stats/dashboard?'+analyticsScope,{auth:false})).dataVersion,dashboard.dataVersion)
 console.log('PASS AC-F13 tied ranks and exact chart drill-down, AC-F14 comparable windows, source changes, related records and coauthor evidence')
 
+const mathTask=await json('DS-DBLP-FILE','mathematics.json',[
+  {...original,sourceIdentifier:'fixture-math',title:'Synthetic mathematics F0701',fields:['F0701'],institutions:['BUAA'],
+    authors:[{name:'Lin Wei',orcid:'0000-0002-1825-0097'}],paper:{doi:'10.4242/fixture-math',publicationYear:2024}},
+  {...original,sourceIdentifier:'fixture-other',title:'Synthetic without a valid field',fields:['UNKNOWN'],
+    authors:['Synthetic author'],paper:{doi:'10.4242/fixture-other',publicationYear:2024}},
+])
+const math=(await lookup('Synthetic mathematics F0701')).list[0]
+assert.equal(math.fields[0].fieldId,'F0701')
+assert.equal(math.institutions[0].institutionId,'I-BUAA')
+assert.ok(math.authors[0].scholarId)
+const issues=(await actions(mathTask,'PENDING_REVIEW')).list
+assert.equal(issues.length,1)
+assert.equal(issues[0].candidate.sourceIdentifier,'fixture-other')
+assert.ok(issues[0].warnings.some(w=>w.code==='UNCLASSIFIED'))
+assert.equal((await api('/admin/crawl-tasks/'+mathTask.taskId+'/report')).qualitySummary.unclassifiedCount,1)
+console.log('PASS F0701, institution alias, ORCID link and unclassified report')
 await api('/admin/index-reconciliation',{method:'POST',status:202})
 const checked=await eventually(()=>api('/admin/index-reconciliation'),x=>['SUCCEEDED','FAILED'].includes(x.status))
 assert.equal(checked.status,'SUCCEEDED',JSON.stringify(checked))

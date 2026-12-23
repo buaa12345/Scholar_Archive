@@ -21,13 +21,13 @@ final class Governance {
     static boolean simulated(D row){
         return row.b("isSimulated")||row.s("isSimulated").equalsIgnoreCase("true")||row.o("source").s("name").equals("课程模拟数据");
     }
-    private static String compare(String text){return lower(clean(text,2000)).replaceAll("\\s+"," ");}
+    static String compare(String text){return lower(clean(text,2000)).replaceAll("\\s+"," ");}
     private static String identifier(String raw){return compare(raw).replaceAll("\\s+","");}
     private static String doi(String text){
         String key=identifier(text).replaceFirst("^(?:doi:|https?://(?:dx\\.)?doi\\.org/)","");
         return key.matches("10\\.\\d{4,9}/\\S+")?key:"";
     }
-    private static String strong(D row){
+    static String strong(D row){
         String type=row.s("type");
         return switch(type){
             case "PAPER"->key("doi",doi(row.o("paper").s("doi")));
@@ -67,7 +67,7 @@ final class Governance {
     }
     void ensureKeys(){
         if(store.find("meta","governance-keys")!=null)return;
-        for(D row:records.published())register(row);
+        for(D row:store.scan("achievements"))if(Records.visible(row))register(row);
         store.save("meta","governance-keys",d("at",time()));
     }
     void recordPublished(D row){if(store.find("meta","governance-keys")!=null)register(row);}
@@ -137,7 +137,8 @@ final class Governance {
             if(list!=null)pool.addAll(list.ids("achievementIds"));
         }
         String stable=strong(row);
-        return pool.stream().map(id->store.find("achievements",id))
+        var possible=store.findMany("achievements",pool);
+        return pool.stream().map(possible::get)
             .filter(Records::visible).filter(v->stable.isBlank()||strong(v).isBlank())
             .map(v->duplicateScoreDetail(row,v))
             .filter(s->((Number)s.get("score")).doubleValue()>=0.75||((Number)s.get("titleSim")).doubleValue()>=0.80&&((Number)s.get("yearSim")).doubleValue()==1.0)
@@ -209,20 +210,20 @@ final class Governance {
         if(year!=0&&(year<1000||year>2100))throw ApiError.field("year","The record year is outside the supported range.");
         if(year>0&&precision.isEmpty())precision.put("year","YEAR");
         var people=new ArrayList<D>();
-        var scholars=store.all("scholars").stream().filter(Records::visible).toList();
         for(Object value:Json.list(raw.get("authors"))){
             D a=value instanceof String s?d("name",s):obj(value);
             String name=clean(a.s("name"),150),sid=Records.scholarId(a.s("scholarId"));
             D direct=sid.isBlank()?null:store.find("scholars",sid);
             String orcid=Evidence.canonicalOrcid(a.s("orcid"));
-            var matches=orcid.isBlank()?List.<D>of():scholars.stream().filter(s->Evidence.canonicalOrcid(s.s("orcid")).equals(orcid)).toList();
-            if(Records.visible(direct)&&!matches.isEmpty()&&matches.stream().noneMatch(s->s.s("scholarId").equals(sid)))
+            var matches=orcid.isBlank()?List.<D>of():store.scholarsBy(orcid,true,true);
+            if(Records.visible(direct)&&!orcid.isBlank()&&(
+                !direct.s("orcid").isBlank()&&!Evidence.canonicalOrcid(direct.s("orcid")).equals(orcid)||
+                !matches.isEmpty()&&matches.stream().noneMatch(s->s.s("scholarId").equals(sid))))
                 throw ApiError.field("authors","The supplied researcher ID and ORCID identify different people.");
             D known=Records.visible(direct)?direct:matches.size()==1?matches.get(0):null;
             if(known==null&&!name.isBlank()){
                 String compared=compare(name);
-                List<String> possible=scholars.stream().filter(s->compare(s.s("name")).equals(compared)||
-                    compare(s.s("name").split("[（(]")[0]).equals(compared)).map(s->s.s("scholarId")).limit(20).toList();
+                List<String> possible=store.scholarsBy(compared,false,true).stream().map(s->s.s("scholarId")).limit(20).toList();
                 if(!possible.isEmpty()||!sid.isBlank())warnings.add(d("field","authors","code","PERSON_REVIEW","value",name,"candidateIds",possible));
             }
             if(name.isBlank()&&known!=null)name=known.s("name");
@@ -249,7 +250,7 @@ final class Governance {
                 "candidateIds",matches.stream().map(i->i.s("institutionId")).limit(20).toList()));
         }
         List<D> fields=records.refs("fields","fieldId",raw.get("fields"));
-        if(fields.isEmpty())warnings.add(d("field","fields","code","UNCLASSIFIED"));
+        if(fields.stream().allMatch(f->f.s("fieldId").equals("F-OTHER")))warnings.add(d("field","fields","code","UNCLASSIFIED"));
         D original=raw.o("source");
         boolean sim=simulated(raw)||source.b("isSimulated");
         return d("type",kind,"title",title,"year",year==0?null:year,"datePrecision",precision,"authors",people,"institutions",new ArrayList<>(institutions),

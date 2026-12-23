@@ -26,6 +26,7 @@ public class AsapApplication {
         }
         if("true".equalsIgnoreCase(System.getenv("ASAP_MIGRATE_ONLY"))){
             if(!settings.migrate()||settings.jdbc().isBlank())throw new IllegalArgumentException("Schema init requires RDS/MySQL migration mode.");
+            Store.open(settings); // Resume and finish catalog backfill before deploying service replicas.
             return;
         }
         try(var context=new SpringApplicationBuilder(AsapApplication.class).web(worker&&settings.once()?WebApplicationType.NONE:WebApplicationType.SERVLET)
@@ -75,16 +76,19 @@ public class AsapApplication {
             public boolean verifies(String raw,String encoded){return encoded!=null&&encoded.startsWith("bcrypt-sha256$")?
                 encoder.matches(Json.sha(raw),encoded.substring("bcrypt-sha256$".length())):Auth.PORTABLE.verifies(raw,encoded);}
         };
-        JavaMailSender sender=mailProvider.getIfAvailable();
-        Evidence.Mail mail=sender==null?null:(id,to,code)->{
-            String from=System.getenv("ASAP_MAIL_FROM");
-            if(from==null||from.isBlank())throw ApiError.unavailable();
+        Evidence.Mail mail=settings.role()==Settings.Role.ONLINE?smtp(mailProvider.getIfAvailable(),System.getenv("ASAP_MAIL_FROM")):null;
+        ObjectsStore objects=settings.blobMode().equals("obs")&&settings.role()!=Settings.Role.SEARCH?
+            new ObsObjects(settings):new ObjectsStore.Local(settings.data().resolve("objects"));
+        return new Api(settings,objects,passwords,mail);
+    }
+    static Evidence.Mail smtp(JavaMailSender sender,String from){
+        if(sender==null)return null;
+        if(from==null||from.isBlank()||from.contains("\r")||from.contains("\n"))
+            throw new IllegalStateException("Set ASAP_MAIL_FROM for the online SMTP service");
+        return (id,to,code)->{
             var message=new SimpleMailMessage();message.setFrom(from);message.setTo(to);message.setSubject("Scholar Archive verification");
             message.setText("Your Scholar Archive verification code is "+code+". It expires in 10 minutes.");
             try{sender.send(message);}catch(org.springframework.mail.MailException e){throw ApiError.unavailable();}
         };
-        ObjectsStore objects=settings.blobMode().equals("obs")&&settings.role()!=Settings.Role.SEARCH?
-            new ObsObjects(settings):new ObjectsStore.Local(settings.data().resolve("objects"));
-        return new Api(settings,objects,passwords,mail);
     }
 }

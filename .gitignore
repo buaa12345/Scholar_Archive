@@ -7,6 +7,9 @@ target/
 web/node_modules/
 web/dist/
 .env
+*.env
+.env.*
+!.env.example
 *.log
 *.sqlite
 *.sqlite-shm

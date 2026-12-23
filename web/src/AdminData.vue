@@ -13,6 +13,7 @@ interface Governance {id:string;taskId:string;status:string;version:number;resol
   candidate?:{title?:string;type?:string;authors?:(string|{name:string;scholarId?:string;contributorRole?:string;correspondingAuthor?:boolean})[]};
   issue?:{message?:string};message?:string;reason?:string;errorCode?:string;reviewComment?:string;issueType?:string;
   warnings?:{field:string;code:string;value?:string;candidateIds?:string[]}[];candidateAchievementIds?:string[];
+  candidateScores?:{achievementId:string;score:number;titleSim:number;authorOverlap:number;yearSim:number;venueSim:number;doiMatch:number;recommendation:string}[];
   resolvedDecision?:string;achievementId?:string;rawRef?:string}
 interface Observation {sourceId:string;sourceIdentifier:string;sourceVersion:number;capturedAt:string;license:string;result:string;rawRef:string}
 interface Audit {auditId?:string;actorAccountId:string;targetType:string;targetId:string;action:string;result:string;createdAt:string}
@@ -131,6 +132,18 @@ function showProvenance(id:string){return run(async()=>{
         <pre class="preline">{{JSON.stringify(selected.candidate,null,2)}}</pre>
       </details>
       <div v-if="selected.candidateAchievementIds?.length" class="field">
+        <div v-if="selected.candidateScores?.length" class="table-scroll">
+          <table>
+            <caption>Duplicate assessment · scores range from 0 to 1</caption>
+            <thead><tr><th>Candidate</th><th>Total</th><th>Title</th><th>Authors</th><th>Year</th><th>Venue</th><th>DOI / ID</th><th>Recommendation</th></tr></thead>
+            <tbody><tr v-for="score in selected.candidateScores" :key="score.achievementId">
+              <td><RouterLink :to="{name:'record',params:{id:score.achievementId}}">{{score.achievementId}}</RouterLink></td>
+              <td><strong>{{score.score.toFixed(4)}}</strong></td>
+              <td v-for="(value,i) in [score.titleSim,score.authorOverlap,score.yearSim,score.venueSim,score.doiMatch]" :key="i">{{value.toFixed(4)}}</td>
+              <td>{{label(score.recommendation)}}</td>
+            </tr></tbody>
+          </table>
+        </div>
         <label for="dedup-target">Possible matching record</label><select id="dedup-target" v-model="candidateTarget">
           <option value="">Choose a candidate</option><option v-for="match in selected.candidateAchievementIds" :key="match" :value="match">{{match}}</option></select>
         <p v-if="candidateTarget"><RouterLink :to="{name:'record',params:{id:candidateTarget}}">Open candidate details</RouterLink></p>

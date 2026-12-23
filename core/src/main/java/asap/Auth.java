@@ -50,7 +50,7 @@ public final class Auth {
                 return;
             }
             if(settings.cloud())throw new IllegalStateException("JWT keys required");
-            D saved=store.tx(()->{
+            D saved=store.tx(Store.Scope.IDENTITY,()->{
                 D doc=store.find("meta","jwt-local");if(doc!=null)return doc;
                 try{KeyPairGenerator gen=KeyPairGenerator.getInstance("RSA");gen.initialize(2048);KeyPair kp=gen.generateKeyPair();
                     D pair=d("private",base(kp.getPrivate().getEncoded()),"public",base(kp.getPublic().getEncoded()));
@@ -92,28 +92,56 @@ public final class Auth {
     }
     void rate(String name,long ceiling,long seconds){
         long now=epoch();
-        store.tx(()->{D r=store.find("quota",name);if(r==null||r.n("until")<=now)r=d("until",now+seconds,"count",0);
+        store.tx(Store.Scope.QUOTA,()->{D r=store.find("quota",name);if(r==null||r.n("until")<=now)r=d("until",now+seconds,"count",0);
             if(r.n("count")>=ceiling)throw ApiError.retry(42901,"Too many requests.",r.n("until")-now);
             store.save("quota",name,r.with("count",r.n("count")+1));return null;});
     }
     private D account(String login){return store.all("accounts").stream().filter(x->login.equals(x.s("username"))||login.equals(x.s("email","@none"))).findFirst().orElse(null);}
     public void seed(){
-        store.tx(()->{
-            if(store.find("meta","accounts-seeded")!=null)return null;
+        store.tx(Store.Scope.IDENTITY,()->{
             if(settings.seed()){
+                if(store.find("meta","accounts-seeded")!=null)return null;
                 addAccount("acct-r1","researcher","ScholarDemo!24","SCHOLAR","lin@university.example","Lin Wei");
                 addAccount("acct-r2","researcher2","ScholarTwo!24","SCHOLAR","chen@university.example","Chen Ming");
                 addAccount("acct-a1","admin","AdminDemo!24","ADMIN",null,"Demo Administrator");
                 addAccount("acct-a2","reviewer","ReviewDemo!24","ADMIN",null,"Demo Reviewer");
-            }else{
-                String username=lower(Settings.get("ASAP_BOOTSTRAP_ADMIN","")),password=Settings.get("ASAP_BOOTSTRAP_PASSWORD","");
-                if(username.isBlank()&&password.isBlank())return null;
-                if(!username.matches("[a-z0-9][a-z0-9_.-]{2,31}")||password.length()<14)throw new IllegalStateException("Invalid bootstrap account configuration");
-                if(account(username)!=null)throw new IllegalStateException("Bootstrap username already exists");
-                addAccount(id("acct-"),username,password,"ADMIN",null,"Administrator");
-            }
-            store.save("meta","accounts-seeded",d("at",time()));return null;
+                store.save("meta","accounts-seeded",d("at",time()));
+            }else bootstrap(Settings.get("ASAP_BOOTSTRAP_ADMIN",""),Settings.get("ASAP_BOOTSTRAP_PASSWORD",""),
+                Settings.get("ASAP_BOOTSTRAP_REVIEWER",""),Settings.get("ASAP_BOOTSTRAP_REVIEWER_PASSWORD",""));
+            return null;
         });
+    }
+
+    void bootstrap(String first,String password,String second,String reviewerPassword){
+        store.tx(Store.Scope.IDENTITY,()->{
+            String admin=lower(first),reviewer=lower(second);
+            boolean primary=!admin.isBlank()||!password.isBlank();
+            boolean secondary=!reviewer.isBlank()||!reviewerPassword.isBlank();
+            if(!primary&&!secondary)return null;
+            if(primary)checkBootstrap(admin,password);
+            if(secondary)checkBootstrap(reviewer,reviewerPassword);
+            if(secondary&&primary&&(admin.equals(reviewer)||password.equals(reviewerPassword)))
+                throw new IllegalStateException("Reviewers require different usernames and passwords");
+            if(store.find("meta","accounts-seeded")==null){
+                if(!primary)throw new IllegalStateException("Provision the primary administrator first");
+                if(account(admin)!=null)throw new IllegalStateException("Bootstrap username already exists");
+                addAccount(id("acct-"),admin,password,"ADMIN",null,"Administrator");
+                store.save("meta","accounts-seeded",d("at",time()));
+            }
+            if(secondary&&store.find("meta","reviewer-seeded")==null){
+                if(account(reviewer)!=null)throw new IllegalStateException("Reviewer username already exists");
+                var admins=store.all("accounts").stream().filter(a->a.s("role").equals("ADMIN")&&a.b("enabled")).toList();
+                if(admins.isEmpty()||admins.stream().anyMatch(a->passwords.verifies(reviewerPassword,a.s("passwordHash"))))
+                    throw new IllegalStateException("A separate active administrator and independent password are required");
+                D created=addAccount(id("acct-"),reviewer,reviewerPassword,"ADMIN",null,"Appeal reviewer");
+                store.save("meta","reviewer-seeded",d("at",time(),"accountId",created.s("accountId")));
+            }
+            return null;
+        });
+    }
+    private static void checkBootstrap(String name,String secret){
+        if(!name.matches("[a-z0-9][a-z0-9_.-]{2,31}")||secret.strip().length()<14)
+            throw new IllegalStateException("Invalid bootstrap account configuration");
     }
     private D addAccount(String id,String username,String raw,String role,String email,String name){
         D account=d("accountId",id,"username",username,"role",role,"email",email,"realName",name,"enabled",true,
@@ -177,7 +205,7 @@ public final class Auth {
                 rate("registration:"+c.req.remote(),12,900);
                 String username=lower(c.body.s("username")),email=lower(c.body.s("email")),name=clean(c.body.s("realName"),80);
                 if(name.isBlank())throw ApiError.field("realName","Enter a name.");
-                D a=store.tx(()->{
+                D a=store.tx(Store.Scope.IDENTITY,()->{
                     if(account(username)!=null||!email.isBlank()&&account(email)!=null)throw ApiError.conflict("Choose a different username or email.");
                     return addAccount(id("acct-"),username,c.body.s("password"),"SCHOLAR",email.isBlank()?null:email,name);
                 });
@@ -194,7 +222,7 @@ public final class Auth {
                 if(!user.b("enabled")||!(legacy?LegacyPassword.verifies(raw,encoded):passwords.verifies(raw,encoded)))
                     throw ApiError.unauthorized();
                 String upgraded=legacy?passwords.hash(raw):encoded;
-                D response=store.tx(()->{
+                D response=store.tx(Store.Scope.IDENTITY,()->{
                     D current=store.find("accounts",user.s("accountId"));
                     if(current==null||!current.b("enabled")||!current.s("passwordHash").equals(encoded))throw ApiError.unauthorized();
                     if(legacy){
@@ -208,7 +236,7 @@ public final class Auth {
             case "refreshToken"->{
                 rate("refresh:"+c.req.remote(),45,60);
                 String hash=sha(c.body.s("refreshToken"));
-                D result=store.tx(()->{
+                D result=store.tx(Store.Scope.IDENTITY,()->{
                     D old=store.find("refresh",hash);
                     if(old==null||old.n("expires")<=epoch()||old.s("state").equals("REVOKED"))return null;
                     if(old.s("state").equals("ROTATED")){revoke(old.s("family"));return null;}
@@ -217,7 +245,7 @@ public final class Auth {
                 });
                 if(result==null)throw ApiError.unauthorized();yield ok(result);
             }
-            case "logout"->{store.tx(()->{revoke(c.actor.family);audit(c,"LOGOUT","ACCOUNT",c.account(),"SUCCESS");return null;});yield http(204,null);}
+            case "logout"->{store.tx(Store.Scope.IDENTITY,()->{revoke(c.actor.family);audit(c,"LOGOUT","ACCOUNT",c.account(),"SUCCESS");return null;});yield http(204,null);}
             case "getCurrentAccount"->ok(c.actor.data.select("accountId","username","email").with("roles",List.of(c.actor.role),
                 "permissions",c.admin()?List.of("admin:review","admin:harvest","admin:governance","admin:audit"):List.of("claim:write","achievement:propose","notification:read"),
                 "authorizedPortalIds",store.all("portals").stream().filter(p->p.s("accountId").equals(c.account())).map(p->p.s("portalId")).toList()));

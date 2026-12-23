@@ -79,7 +79,7 @@ public final class Harvest {
             "executionAttempt",1,"errorCode",null,"errorMessage",null,"checkpoint",null,"requested",execute,"createdAt",time(),"startedAt",null,
             "finishedAt",null,"pollAfterSeconds",2,"attemptReports",List.of(),"errors",List.of(),
             "fetchBatches",0,"governBatch",0,"indexBatch",0,"insertedCount",0,"updatedCount",0,"linkedCount",0,
-            "unchangedCount",0,"staleCount",0,"filteredCount",0,"reviewCount",0,"sourceWatermark",0);
+            "unchangedCount",0,"staleCount",0,"filteredCount",0,"reviewCount",0,"unclassifiedCount",0,"sourceWatermark",0);
         save(t);auth.audit(c,"CRAWL_TASK_CREATE","CRAWL_TASK",t.s("taskId"),"SUCCESS");return t;
     }
     private Wire.Result control(Wire.Call c,String cmd){
@@ -146,7 +146,7 @@ public final class Harvest {
                     "executionAttempt",1,"errorCode",null,"errorMessage",null,"checkpoint",null,"requested",true,"createdAt",time(nowEpoch*1000),
                     "startedAt",null,"finishedAt",null,"pollAfterSeconds",2,"attemptReports",List.of(),"errors",List.of(),
                     "fetchBatches",0,"governBatch",0,"indexBatch",0,"insertedCount",0,"updatedCount",0,"linkedCount",0,
-                    "unchangedCount",0,"staleCount",0,"filteredCount",0,"reviewCount",0,"sourceWatermark",0);
+                    "unchangedCount",0,"staleCount",0,"filteredCount",0,"reviewCount",0,"unclassifiedCount",0,"sourceWatermark",0);
                 save(t);
                 store.save("meta",metaKey,d("lastTriggeredEpoch",nowEpoch,"lastTaskId",t.s("taskId"),"at",time(nowEpoch*1000)));
                 auth.auditSystem("SCHEDULED_HARVEST_TRIGGER","CRAWL_TASK",t.s("taskId"),"SUCCESS");
@@ -157,7 +157,18 @@ public final class Harvest {
         return created;
     }
     static String batchId(String taskId,long batch){return taskId+":"+String.format(Locale.ROOT,"%012d",batch);}
-    private D report(D t,D q){
+    long unclassified(D task){
+        if(task.containsKey("unclassifiedCount"))return task.n("unclassifiedCount");
+        // Old task snapshots did not store this counter. Use original warnings, even after manual resolution.
+        if(task.n("reviewCount")==0)return 0;
+        return store.readSnapshot(()->{
+            long count=0;
+            for(D issue:store.scan("governance"))
+                if(issue.s("taskId").equals(task.s("taskId"))&&issue.rows("warnings").stream().anyMatch(w->w.s("code").equals("UNCLASSIFIED")))count++;
+            return count;
+        });
+    }
+    D report(D t,D q){
         var stages=List.of(d("stage","FETCHING","count",t.n("fetchedCount")),d("stage","GOVERNING","count",t.n("processedCount")),d("stage","INDEXING","count",t.n("indexedCount")));
         long currentPage=q.n("errorPage")>0?q.n("errorPage"):1,pageSize=q.n("errorPageSize")>0?q.n("errorPageSize"):20;
         long start=(currentPage-1)*pageSize,total=0;
@@ -183,7 +194,7 @@ public final class Harvest {
         return d("taskId",t.s("taskId"),"status",t.s("status"),"partial",!TERMINAL.contains(t.s("status")),"stageCounts",stages,"errors",errors,
             "errorPage",currentPage,"errorPageSize",pageSize,"errorTotal",total,"lastCheckpoint",t.get("checkpoint"),
             "durationSeconds",t.n("startedEpoch")==0?null:Math.max(0,(t.n("finishedEpoch")==0?Auth.epoch():t.n("finishedEpoch"))-t.n("startedEpoch")),
-            "qualitySummary",d("duplicateMergedCount",t.n("mergedCount"),"quarantinedCount",t.n("quarantinedCount"),"unclassifiedCount",0,
+            "qualitySummary",d("duplicateMergedCount",t.n("mergedCount"),"quarantinedCount",t.n("quarantinedCount"),"unclassifiedCount",unclassified(t),
                 "duplicateRate",t.n("processedCount")==0?0:t.n("mergedCount")/(double)t.n("processedCount")),"attemptReports",t.rows("attemptReports"),
             "outcomes",t.select("insertedCount","updatedCount","linkedCount","unchangedCount","staleCount","quarantinedCount","filteredCount","reviewCount"));
     }

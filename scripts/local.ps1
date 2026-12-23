@@ -1,8 +1,9 @@
 param([switch]$Test,[switch]$NoBuild,[switch]$UseMySql,[switch]$BackendOnly,[switch]$UseSearch,
   [ValidatePattern('^[1-9][0-9]*[mg]$')][string]$OnlineHeap='512m',[ValidateRange(0,60000)][int]$PortOffset=0,
-  [string]$BuildDirectory='.runtime')
+  [string]$BuildDirectory='.runtime',[ValidateRange(0,10000000)][int]$DemoRows=0,[switch]$LoadOnly)
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path $PSScriptRoot -Parent)
+if($DemoRows -gt 0 -and (!$UseMySql -or $Test -or $UseSearch)){throw 'Use scripts/test-mysql.ps1 -DemoRows with disposable MySQL and local indexing.'}
 if(!$NoBuild){ & (Join-Path $PSScriptRoot 'build-offline.ps1') -OutputDirectory $BuildDirectory }
 $runtime=(Join-Path $PWD.Path '.runtime')
 $buildFull=if([IO.Path]::IsPathRooted($BuildDirectory)){[IO.Path]::GetFullPath($BuildDirectory)}else{[IO.Path]::GetFullPath((Join-Path $PWD.Path $BuildDirectory))}
@@ -14,6 +15,9 @@ if($UseMySql){
   if(!$jdbc){throw 'No cached MySQL connector.'}
   $cp+=';'+$jdbc.FullName
 }else{Remove-Item Env:ASAP_DB_URL -ErrorAction SilentlyContinue}
+if($Test -or $DemoRows -gt 0){
+  Remove-Item Env:ASAP_ORCID_CLIENT_ID,Env:ASAP_ORCID_CLIENT_SECRET,Env:ASAP_ORCID_REDIRECT -ErrorAction SilentlyContinue
+}
 $env:ASAP_MODE='local'; $env:ASAP_SEED='true'; $env:ASAP_BIND='127.0.0.1'
 $env:ASAP_DB_MIGRATE='true'; $env:ASAP_ENABLE_LIVE_SOURCES='false'
 $env:ASAP_PORT_OFFSET=[string]$PortOffset
@@ -27,10 +31,16 @@ if($UseSearch){
   Remove-Item Env:ASAP_CSS_INITIALIZE -ErrorAction SilentlyContinue
 }
 $env:ASAP_CONTRACT=Join-Path $PWD.Path 'contract/openapi.json'
-$env:ASAP_DATA_DIR=if($Test){Join-Path $runtime ('test-'+[Guid]::NewGuid().ToString('n'))}else{Join-Path $runtime 'local-java-db'}
+$env:ASAP_DATA_DIR=if($DemoRows -gt 0){Join-Path $runtime ('mysql-demo-'+[Guid]::NewGuid().ToString('n'))}elseif($Test){Join-Path $runtime ('test-'+[Guid]::NewGuid().ToString('n'))}else{Join-Path $runtime 'local-java-db'}
 $vueOutput=Join-Path $PWD.Path 'web/dist'
 $usingVue=Test-Path -LiteralPath (Join-Path $vueOutput 'index.html')
 $env:ASAP_SITE_DIR=if($usingVue){$vueOutput}else{(Resolve-Path -LiteralPath 'web/public').Path}
+if($DemoRows -gt 0){
+  Write-Output ("Isolated offline catalog: "+$env:ASAP_DATA_DIR)
+  & java -Xmx512m -cp $cp asap.OfflineCatalog mysql $env:ASAP_DATA_DIR $DemoRows
+  if($LASTEXITCODE -ne 0){throw 'Offline MySQL load failed.'}
+  if($LoadOnly){return}
+}
 [IO.Directory]::CreateDirectory($env:ASAP_DATA_DIR)|Out-Null
 $roles=[ordered]@{online=4331;search=4332;'crawl-control'=4333;'crawl-executor'=4334;'data-executor'=4335;gateway=4320}
 foreach($role in @($roles.Keys)){$roles[$role]+=$PortOffset}
