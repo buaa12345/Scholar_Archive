@@ -23,6 +23,7 @@ for attempt in {1..40}; do
     curl -fsS http://127.0.0.1:25441/assets/archive.svg >/dev/null
     curl -fsS http://127.0.0.1:25441/assets/library.svg >/dev/null
     python3 deploy/full/offline.py
+    node web/tests/archive-discovery.mjs
     python3 deploy/full/verify.py 25441 "$stage/$fixture.json"
     curl -fsS http://127.0.0.1:25441/healthz | python3 deploy/full/verify.py --health "$stage/$fixture.json"
     echo '{"total":34,"time":"2026-01-01 10:02:00"}' > "$stage/current.json"

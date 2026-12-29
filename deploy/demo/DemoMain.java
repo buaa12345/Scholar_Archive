@@ -120,7 +120,7 @@ public final class DemoMain {
             if (path.startsWith("/demo/") || path.equals("/openapi.json")) return online.handle(req);
             if (path.equals("/auth/orcid/callback")) return archive.handle(
                 new Request(req.method(), "/index.html", req.query(), req.headers(), req.bytes(), req.remote()));
-            if (!path.startsWith("/api/v1/")) return archive.handle(req);
+            if (!path.startsWith("/api/v1/") || path.startsWith("/api/v1/discovery/")) return archive.handle(req);
 
             var match = online.contract.match(req.method(), path);
             String operation = match.route().op();

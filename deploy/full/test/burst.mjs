@@ -40,16 +40,20 @@ function request(path){
 }
 const traces=new Set()
 let errors=0
-async function wave(name,make){
+async function wave(name,make,check){
   const failures=new Map()
   const start=performance.now()
   const times=await Promise.all(Array.from({length:users},async(_,i)=>{
     const [query,total,expectedId]=make(i)
     try{
-      const {data,code,traceId}=await request('/api/v1/search/achievements?'+query)
+      const {data,code,traceId}=await request('/api/v1/'+(check?'discovery/':'search/achievements?')+query)
       assert.equal(code,0)
       assert.ok(traceId&&!traces.has(traceId),'Trace ID reused')
       traces.add(traceId)
+      if(check){
+        check(data,total,expectedId)
+        return performance.now()-start
+      }
       assert.equal(data.total,total)
       assert.equal(data.list.length,Math.min(total,20))
       if(expectedId)assert.equal(data.list[0].achievementId,expectedId)
@@ -82,6 +86,26 @@ try{
   await wave('warm filters',mixed)
   // Smaller numbers also match the synthetic institution and field names.
   await wave('distinct',i=>['q=models%20'+(10000+i)+'&includeFacets=false',1,'A-'+(10000+i)])
+  const annual=(data,total)=>{
+    assert.equal(data.total,total)
+    assert.equal(data.byYear.reduce((n,row)=>n+row.count,0),total)
+    if(total>=25)assert.equal(data.byYear.length,25)
+  }
+  await wave('time machine',()=>['timeline?q=neural',rows/2],annual)
+  await wave('year selection',i=>{
+    const year=2000+i%12
+    return ['q=neural&yearFrom='+year+'&yearTo='+year+'&sort=citations_desc&includeFacets=false',rows/50]
+  })
+  await wave('topic intersection',()=>['timeline?q=graph%20models',rows/2],annual)
+  await wave('research gaps',i=>['timeline?q=models%20'+(20000+i),1],annual)
+  await wave('academic galaxy',i=>{
+    const id='A-'+(10000+i%4)
+    return ['galaxy?id='+id,50,id]
+  },(data,total,id)=>{
+    assert.equal(data.center.achievementId,id)
+    assert.equal(data.items.length,total)
+    assert.equal(new Set([id,...data.items.map(row=>row.achievementId)]).size,total+1)
+  })
   assert.equal(errors,0,'Every concurrent request must succeed with exact results')
 }finally{
   agent.destroy()

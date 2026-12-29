@@ -5,9 +5,11 @@ import {api, qs, referenceName, referenceNames} from './api'
 import type {Bucket, Page, Researcher, SearchPage} from './api'
 import {catalogOptions, recordTypes, sourceLabel, typeLabel} from './catalog'
 import {message} from './workflow'
+import {mapLink} from './discover/data'
 
 const full=import.meta.env.VITE_FULL_INDEX==='1'
 const demo=import.meta.env.VITE_WORKFLOW_DEMO==='1'
+const discover=full||import.meta.env.VITE_READ_ONLY!=='1'
 const route=useRoute(),router=useRouter()
 const page=shallowRef<SearchPage|null>(null),busy=ref(false),error=ref(''),filterError=ref(''),revision=ref(0)
 const keyword=ref(''),authorName=ref(''),authorLookup=ref(''),institutionLookup=ref('')
@@ -247,6 +249,9 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
               </span>
               <span v-if="r.year">{{r.year}}</span>
               <span v-if="r.isSimulated" class="simulated">Simulated</span>
+              <RouterLink v-if="discover&&r.type==='PAPER'" class="galaxy-link" :to="mapLink(r)" :aria-label="'Explore in Academic Galaxy · '+r.title">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="15" r="3"/><circle cx="12" cy="5" r="2.5"/><circle cx="19" cy="17" r="3.5"/><path d="M7 12l4-5m3 0 4 7M8 15l7 2"/></svg>Explore
+              </RouterLink>
             </div>
             <h3><RouterLink :to="{name:'record',params:{id:r.achievementId},query:{from:route.fullPath}}">{{r.title}}</RouterLink></h3>
             <div class="author-links small"><template v-for="(author,i) in (full?r.authors?.slice(0,12):r.authors)" :key="i">

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
+import {discover} from './discover.mjs'
 
 // Only the disposable test runner supplies the origin. Never log in to an existing deployment.
 const origin=process.env.ASAP_CI_SITE
@@ -53,6 +54,7 @@ try{
   await guest.goto(origin+'/#/stats')
   await guest.getByRole('heading',{name:'Records by year'}).waitFor()
   console.log('PASS Vue search, details and statistics')
+  await discover(guest,origin)
   const scholar=await session()
   await login(scholar,'researcher','ScholarDemo!24')
   await scholar.getByRole('heading',{name:'Access required'}).waitFor()

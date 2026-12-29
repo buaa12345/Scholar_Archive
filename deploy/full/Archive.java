@@ -249,6 +249,13 @@ public final class Archive {
         if(path.equals("/")||path.equals("/index.html")||path.startsWith("/assets/")||path.equals("/reference/app.css")||path.equals("/reference/prototype.css"))return web.run(req);
         if(!path.startsWith("/api/v1/")||path.startsWith("/api/v1/admin/"))return Response.json(404,d("code",40401));
         try{
+            if(path.startsWith("/api/v1/discovery/")){
+                String value=DiscoveryViews.validate(path,parameters(req.query()));
+                var key=new PublicQueries.Key("discovery",path,value);
+                var data=responses.get(key,()->path.equals(DiscoveryViews.TIMELINE)
+                    ?DiscoveryViews.timeline(this,facetSearch,value):DiscoveryViews.galaxy(this,value));
+                return Response.json(200,d("code",0,"data",data,"msg","success","traceId",id("tr_")));
+            }
             var m=contract.match("GET",path);var r=m.route();
             if(r.bearer()&&!r.optional())throw ApiError.missing();
             D q=contract.query(r,parameters(req.query()));

@@ -124,6 +124,8 @@ button:hover:not(:disabled):not(.primary),.action-link:hover,.pager-link:hover {
 .record-line { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .record-kind { color:#265f67; font-weight:600; gap:5px; }
 .record-kind .icon { width:16px; height:16px; }
+.record-line .galaxy-link { display:inline-flex; gap:5px; align-items:center; margin-left:auto; font-weight:600; color:var(--blue); }
+.galaxy-link .icon { width:15px; height:15px; }
 [data-type="AWARD"] .record-kind { color:#905910; }
 [data-type="PATENT"] .record-kind { color:#675186; }
 [data-type="PROJECT"] .record-kind { color:#376044; }
@@ -151,7 +153,7 @@ button:hover:not(:disabled):not(.primary),.action-link:hover,.pager-link:hover {
 .side a.router-link-active { background:#f3e9e6; text-decoration:none; }
 th,td { font-size:13px; }
 td button { font-size:13px; }
-@media(max-width:1120px){
+@media(max-width:1210px){
   .top { flex-wrap:wrap; gap:8px; padding-block:14px; }
   .top nav { order:3; width:100%; }
   .top nav a { padding:6px 0; }

@@ -36,7 +36,9 @@ function skip(){document.getElementById('app-main')?.focus()}
       Menu
     </button>
     <nav class="navlinks" id="navigation" aria-label="Main navigation" @click="menuOpen=false">
-      <RouterLink to="/search" :class="{active:route.name==='record'}">Search</RouterLink><RouterLink v-if="!preview||feed?.authors" to="/scholar" :class="{active:route.path.startsWith('/scholar/')}">{{preview?'Authors':'Researcher Profiles'}}</RouterLink>
+      <RouterLink to="/search" :class="{active:route.name==='record'}">Search</RouterLink>
+      <RouterLink v-if="!preview||full" to="/discover/time" :class="{active:route.path.startsWith('/discover/')}">Discover</RouterLink>
+      <RouterLink v-if="!preview||feed?.authors" to="/scholar" :class="{active:route.path.startsWith('/scholar/')}">{{preview?'Authors':'Researcher Profiles'}}</RouterLink>
       <RouterLink v-if="!preview" to="/profile-claim">Profile Claim</RouterLink><RouterLink to="/stats">Research Statistics</RouterLink>
       <RouterLink v-if="admin" to="/admin/tasks">Harvesting Jobs</RouterLink>
       <RouterLink v-if="admin" to="/admin/claims">Administration</RouterLink>

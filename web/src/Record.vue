@@ -5,6 +5,7 @@ import {api, referenceNames} from './api'
 import type {RecordItem, RecordType} from './api'
 import {citation, defaultRoles, detailFields, externalLink, label, sourceLabel, typeKey, typeLabel} from './catalog'
 import {message} from './workflow'
+import {mapLink} from './discover/data'
 
 const demo=import.meta.env.VITE_WORKFLOW_DEMO==='1'
 const route=useRoute()
@@ -13,7 +14,8 @@ const explanations=ref<Record<string,string[]>>({})
 const recommendationLabels:Record<string,string>={CONTENT_SIMILARITY:'Similar content',SHARED_CONTRIBUTORS:'Shared contributors',SHARED_FIELDS:'Shared fields'}
 const error=ref(''),relatedError=ref(''),busy=ref(false),loadingRelated=ref(false),showCitation=ref(false),copied=ref(false)
 const preview=import.meta.env.VITE_READ_ONLY==='1'
-const back=computed(()=>typeof route.query.from==='string'&&/^\/(search|scholar\/[^/?#]+)(\?|$)/.test(route.query.from)?route.query.from:'/search')
+const discover=!preview||import.meta.env.VITE_FULL_INDEX==='1'
+const back=computed(()=>typeof route.query.from==='string'&&/^\/(search|scholar\/[^/?#]+|discover\/(time|intersections|galaxy|gaps))(\?|$)/.test(route.query.from)?route.query.from:'/search')
 const details=computed(()=>{
   if(!record.value)return []
   const kind=record.value.type as RecordType
@@ -65,6 +67,7 @@ async function copy(){
             <dl class="kv"><template v-for="field in details" :key="field.key"><dt>{{field.label}}</dt><dd>{{field.value??'—'}}</dd></template></dl>
           </section>
           <div class="form-actions"><button type="button" @click="copy">Copy citation</button>
+            <RouterLink v-if="discover&&record.type==='PAPER'" :to="mapLink(record)">Explore in Academic Galaxy</RouterLink>
             <RouterLink v-if="!preview&&(!demo||record.isSimulated)" :to="{path:'/change/new',query:{achievementId:record.achievementId}}">Suggest a correction</RouterLink>
           </div>
           <label v-if="showCitation" class="field pad-top">Citation<textarea :value="citation(record)" readonly rows="3" @focus="($event.target as HTMLTextAreaElement).select()"></textarea></label>
