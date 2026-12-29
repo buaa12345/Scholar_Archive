@@ -115,10 +115,11 @@ button:hover:not(:disabled):not(.primary),.action-link:hover,.pager-link:hover {
 .result h3 { margin:6px 0 5px; font:normal 23px/1.29 var(--serif); letter-spacing:-.018em; }
 .result h3 a { color:var(--ink); }
 .result h3 a:hover { color:var(--red); text-decoration-thickness:1px; }
-.author-links { gap:2px 0; color:#285c5b; }
-.author-links a { color:#126663; font-weight:500; }
+.author-links { gap:2px 0; color:#404040; }
+.author-links a { color:#171717; font-weight:600; }
+.author-links a:is(:hover,:focus-visible) { text-decoration:underline; text-decoration-thickness:1px; }
 .author-links.small { font-size:14px; }
-.author-links>*:not(:last-child)::after { content:","; margin-right:6px; color:var(--muted); }
+.author-links>*:not(:last-child)::after { content:","; display:inline-block; margin-right:6px; color:var(--muted); font-weight:400; }
 .record-line,.record-meta,.record-kind { display:flex; align-items:center; flex-wrap:wrap; gap:5px 12px; }
 .record-line { font-size:13px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .record-kind { color:#265f67; font-weight:600; gap:5px; }
