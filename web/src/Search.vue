@@ -172,7 +172,8 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
         </fieldset>
       </aside>
       <section class="results" :aria-busy="busy">
-        <div class="between"><strong aria-live="polite">{{page ? `${page.total} matching records` : 'Search results'}}</strong>
+        <div class="between"><div><strong aria-live="polite">{{page ? `${page.total} matching records` : 'Search results'}}</strong>
+          <span v-if="page?.dataUpdatedAt" class="small muted"> · Index updated {{page.dataUpdatedAt}}</span></div>
           <div class="row"><label for="record-sort">Sort</label><select id="record-sort" v-model="sort" @change="submit">
             <option value="relevance">Relevance</option><option value="year_desc">Newest year</option>
             <option value="citations_desc">Citations</option><option value="updated_desc">Last updated</option>

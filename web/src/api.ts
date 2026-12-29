@@ -24,13 +24,17 @@ export interface RecordItem {
 export interface Bucket {key:string;label:string;count:number}
 export interface SearchPage extends Page<RecordItem>{facets?:Record<string,Bucket[]>|null;dataUpdatedAt?:string|null}
 export interface Job {
-  taskId:string;sourceId:string;sourceName?:string;status:string;phase:string;progress:number|null;version:number;
-  fetchedCount?:number;processedCount?:number;acceptedCount?:number;indexedCount?:number;quarantinedCount?:number;errorCode?:string;
+  taskId:string;sourceId:string;sourceName?:string;mode?:string;status:string;phase:string;progress:number|null;version:number;
+  createdAt?:string;fetchedCount?:number;processedCount?:number;acceptedCount?:number;indexedCount?:number;quarantinedCount?:number;errorCode?:string;
   allowedActions?:string[];
   insertedCount?:number;updatedCount?:number;linkedCount?:number;unchangedCount?:number;staleCount?:number;
-  filteredCount?:number;reviewCount?:number;fetchBatches?:number;governBatch?:number;truncated?:boolean;
+  filteredCount?:number;reviewCount?:number;fetchBatches?:number;governBatch?:number;truncated?:boolean;hasBacklog?:boolean;
   checkpoint?:{batchNo:number;fetchedBatches?:number;records?:number;savedAt:string};
 }
+export interface CrawlTaskSummary {
+  runningCount:number;completedTodayCount:number;attentionCount:number;indexedTodayCount:number;backlogCount?:number;summaryAsOf:string;
+}
+export interface CrawlTaskPage extends Page<Job>{summary?:CrawlTaskSummary}
 export interface Source {sourceId:string;name:string;accessMode:string;enabled:boolean;supportedTypes:string[];licenseSummary?:string;available?:boolean}
 export interface Diagnostic {category:string;errorCode?:string;response?:{httpStatus?:number;contentType?:string};endpoint?:string;
   checks?:{key:string;status:string}[];allowedAlternativeSourceIds?:string[];canRetry?:boolean}

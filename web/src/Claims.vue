@@ -16,16 +16,18 @@ const admin=computed(()=>route.path.startsWith('/admin/'))
 const base=computed(()=>admin.value?'/admin/claims':'/claims')
 const rows=ref<Page<Claim>|null>(null),claim=ref<Claim|null>(null),draft=ref<Researcher|null>(null),profile=ref<Researcher|null>(null)
 const status=ref(''),search=ref(''),comment=ref(''),reason=ref(''),checked=ref<string[]>([])
+const pendingDecision=ref<string|null>(null),validationError=ref('')
 const files=ref<Material[]>([]),appealFiles=ref<Material[]>([]),uploading=ref(false)
 const loading=ref(false),loadError=ref(''),revision=ref(0)
 const {busy,error,run,write}=useMutation()
 const statuses=['PENDING_REVIEW','RETURNED','APPROVED','REJECTED','APPEALING','SUBMITTED']
 const checks=computed(()=>[ ['EMAIL','Institutional email'],['IDENTITY','Identity evidence'],...(!draft.value?[['REPRESENTATIVE_WORKS','Representative works']]:[]) ])
+const decisionLabels:Record<string,string>={APPROVE:'Approve and grant access',RETURN:'Return for more information',REJECT:'Reject application'}
 
 watch(()=>[route.fullPath,revision.value],async(_url,_old,onCleanup)=>{
   const ctl=new AbortController();onCleanup(()=>ctl.abort())
   const options={signal:ctl.signal}
-  loading.value=true;loadError.value='';rows.value=null;claim.value=null;draft.value=null;profile.value=null
+  loading.value=true;loadError.value='';validationError.value='';pendingDecision.value=null;rows.value=null;claim.value=null;draft.value=null;profile.value=null
   files.value=[];appealFiles.value=[];checked.value=[];comment.value='';reason.value=''
   status.value=String(route.query.status??(admin.value?'PENDING_REVIEW':''));search.value=String(route.query.q??'')
   try{
@@ -46,11 +48,18 @@ watch(()=>[route.fullPath,revision.value],async(_url,_old,onCleanup)=>{
   finally{if(!ctl.signal.aborted)loading.value=false}
 },{immediate:true})
 
-function review(decision:string){return run(async()=>{
+function requestReview(decision:string){
+  validationError.value=''
   if(!claim.value)return
-  if(decision==='APPROVE'&&checked.value.length!==checks.value.length)throw Error('Confirm all identity checks before approving.')
-  if(decision!=='APPROVE'&&!comment.value.trim())throw Error('Enter a reason for returning or rejecting the application.')
+  if(decision==='APPROVE'&&checked.value.length!==checks.value.length){validationError.value='Confirm all identity checks before approving.';return}
+  if(decision!=='APPROVE'&&!comment.value.trim()){validationError.value='Enter a reason for returning or rejecting the application.';return}
+  pendingDecision.value=decision
+}
+function confirmReview(){return run(async()=>{
+  if(!claim.value||!pendingDecision.value)return
+  const decision=pendingDecision.value
   await write(`/admin/claims/${claim.value.claimId}/review`,{decision,comment:comment.value.trim(),checkedItems:checked.value,expectedVersion:claim.value.version})
+  pendingDecision.value=null
   revision.value++
 })}
 function acceptAppeal(){return run(async()=>{
@@ -73,7 +82,7 @@ function appeal(){return run(async()=>{
       <div class="crumb"><RouterLink :to="base">{{admin?'Profile claims':'My profile claims'}}</RouterLink><span v-if="route.params.id"> / Application</span></div>
       <h1>{{route.params.id?(claim?.scholarName??'Profile application'):(admin?'Profile claim review':'My profile claims')}}</h1>
       <p v-if="loading" class="load" role="status">Loading claims…</p>
-      <p v-if="loadError||error" class="errorbox" role="alert">{{loadError||error}} <button v-if="loadError" type="button" @click="revision++">Retry</button></p>
+      <p v-if="loadError||error||validationError" class="errorbox" role="alert">{{loadError||error||validationError}} <button v-if="loadError" type="button" @click="revision++">Retry</button></p>
       <template v-if="!route.params.id">
         <form class="row pad-top" @submit.prevent="router.push(base+qs({status,q:search}))">
           <label>Status <select v-model="status"><option v-if="!admin" value="">All statuses</option>
@@ -107,11 +116,21 @@ function appeal(){return run(async()=>{
             <div v-if="admin&&claim.status==='PENDING_REVIEW'" class="action-box">
               <h2>Review the application</h2><div class="checks"><label v-for="[value,name] in checks" :key="value">
                 <input v-model="checked" type="checkbox" :value="value"> {{name}}</label></div>
-              <label class="field">Reviewer feedback <textarea v-model="comment" rows="3" maxlength="2000"></textarea></label>
-              <div class="form-actions">
-                <button class="primary" :disabled="busy" @click="review('APPROVE')">Approve and grant access</button>
-                <button :disabled="busy" @click="review('RETURN')">Return for more information</button>
-                <button :disabled="busy" @click="review('REJECT')">Reject</button>
+              <label class="field">Reviewer feedback <textarea v-model="comment" rows="3" maxlength="2000" :disabled="!!pendingDecision"></textarea></label>
+              <div v-if="!pendingDecision" class="form-actions">
+                <button type="button" class="primary" :disabled="busy" @click="requestReview('APPROVE')">Approve and grant access</button>
+                <button type="button" :disabled="busy" @click="requestReview('RETURN')">Return for more information</button>
+                <button type="button" :disabled="busy" @click="requestReview('REJECT')">Reject</button>
+              </div>
+              <div v-else class="notice" role="dialog" aria-label="Confirm review decision">
+                <h3>Confirm review decision</h3>
+                <p><strong>Decision:</strong> {{decisionLabels[pendingDecision]??pendingDecision}}</p>
+                <p><strong>Researcher:</strong> {{claim.scholarName||claim.scholarId}} ({{claim.claimId}})</p>
+                <p v-if="comment.trim()"><strong>Feedback:</strong> {{comment.trim()}}</p>
+                <div class="form-actions pad-top">
+                  <button type="button" class="primary" :disabled="busy" @click="confirmReview">Confirm and submit</button>
+                  <button type="button" :disabled="busy" @click="pendingDecision=null">Cancel</button>
+                </div>
               </div>
             </div>
             <div v-if="admin&&claim.status==='APPEALING'" class="action-box"><h2>Appeal review</h2>

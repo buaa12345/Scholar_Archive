@@ -13,6 +13,7 @@ import static asap.Json.*;
 /** Converts an authorized file to bounded batches. The original file is kept separately. */
 final class ImportFiles {
     static final int BATCH_SIZE=1000;
+    static final int MAX_BATCH_BYTES=8*1024*1024;
     static final int MAX_BYTES=100*1024*1024;
     private static final int MAX_CELL=32_768;
     private static final ObjectMapper JSON=new ObjectMapper();
@@ -25,13 +26,19 @@ final class ImportFiles {
         String name=file.fileName();
         String ext=name.substring(name.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);
         var batch=new ArrayList<D>();
-        int[] counts={0,0};
+        int[] counts={0,0,2};
         Consumer<D> emit=row->{
-            batch.add(row);counts[0]++;
-            if(batch.size()==BATCH_SIZE){
+            byte[] encoded=Json.bytes(row);
+            if(encoded.length+2>MAX_BATCH_BYTES)throw invalid("A single import record exceeds the 8 MiB batch size limit.");
+            int projected=counts[2]+encoded.length+(batch.isEmpty()?0:1);
+            if(!batch.isEmpty()&&(batch.size()>=BATCH_SIZE||projected>MAX_BATCH_BYTES)){
                 objects.put(batchKey(key,counts[1]++),Json.bytes(batch),"application/json");
                 batch.clear();
+                counts[2]=2;
             }
+            batch.add(row);
+            counts[0]++;
+            counts[2]+=encoded.length+(batch.size()>1?1:0);
         };
         try{
             switch(ext){

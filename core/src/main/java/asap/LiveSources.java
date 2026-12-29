@@ -34,9 +34,16 @@ final class LiveSources {
         String adapter=source.s("adapter"),base=ENDPOINTS.get(adapter);
         if(!settings.liveSources()||base==null)throw fail("SOURCE_NOT_APPROVED","Live source is not approved.");
         boolean openalex=adapter.equals("openalex");
-        int max=liveLimit(),offset=(int)task.n("fetchedCount"),size=Math.min(25,max-offset);
+        int max=liveLimit(),fetched=(int)task.n("fetchedCount"),size=Math.min(25,max-fetched);
         if(size<=0)return new Page(List.of(),"",true,true,null);
         String cursor=task.s("nextCursor","*");
+        int baseOffset=0;
+        if(watermark!=null&&watermark.b("hasBacklog")){
+            if(openalex&&task.n("fetchBatches")==0&&(cursor.isBlank()||cursor.equals("*"))&&!watermark.s("resumeCursor").isBlank())
+                cursor=watermark.s("resumeCursor");
+            if(!openalex)baseOffset=(int)Math.max(0,watermark.n("resumeOffset"));
+        }
+        int dblpOffset=baseOffset+fetched;
         String keyword=task.s("liveQuery",Settings.get("ASAP_LIVE_QUERY","knowledge graphs")).strip();
         if(keyword.isEmpty()||keyword.length()>100)throw fail("SOURCE_NOT_APPROVED","Configure a bounded source query.");
         D scope=task.o("scope");
@@ -51,7 +58,7 @@ final class LiveSources {
         }
         String query=openalex?"?search="+enc(keyword)+"&filter="+enc(filters)+"&per_page="+size+"&cursor="+enc(cursor.isBlank()?"*":cursor)+
             "&select=id,doi,display_name,publication_year,publication_date,updated_date,authorships,primary_location,cited_by_count,topics,concepts,keywords"+
-            (apiKey.isBlank()?"":"&api_key="+enc(apiKey)):"?q="+enc(keyword)+"&format=json&h="+size+"&c=0&f="+offset;
+            (apiKey.isBlank()?"":"&api_key="+enc(apiKey)):"?q="+enc(keyword)+"&format=json&h="+size+"&c=0&f="+dblpOffset;
         long began=System.currentTimeMillis();
         try{
             var res=http.send(HttpRequest.newBuilder(URI.create(base+query)).timeout(Duration.ofSeconds(15)).header("Accept","application/json")
@@ -81,9 +88,9 @@ final class LiveSources {
                     Object payload=hits.get("hit");
                     rows=(payload instanceof List<?> list?list:payload==null?List.of():List.of(payload)).stream()
                         .filter(Map.class::isInstance).map(Json::obj).limit(size).map(LiveSources::dblp).toList();
-                    next=rows.size()<size?"":Integer.toString(offset+rows.size());
+                    next=rows.size()<size?"":Integer.toString(dblpOffset+rows.size());
                 }
-                boolean end=next.isBlank()||rows.isEmpty(),truncated=!end&&offset+rows.size()>=max;
+                boolean end=next.isBlank()||rows.isEmpty(),truncated=!end&&fetched+rows.size()>=max;
                 return new Page(rows,next,end||truncated,truncated,observation);
             }
         }catch(InterruptedException e){

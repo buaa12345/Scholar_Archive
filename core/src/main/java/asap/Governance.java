@@ -49,9 +49,36 @@ final class Governance {
     }
     private static String key(String domain,String value){return value.isBlank()?"":domain+":"+value;}
     private static String keyId(D row,String value){return signature(d("type",row.s("type"),"simulated",simulated(row),"key",value));}
-    private static String block(D row){
-        String title=compare(row.s("title"));int length=Math.min(4,title.length());
-        return keyId(row,Records.year(row)+":"+title.substring(0,length));
+    private static final Set<String> TITLE_STOP_WORDS=Set.of("a","an","the","of","in","on","at","to","for","with","and","or","by","from","as","is","are");
+    private static String normalizedTitleCore(String raw){
+        String t=compare(raw).replaceFirst("^(?:a|an|the)\\s+","").replaceFirst("^[^\\p{L}\\p{N}\\p{IsHan}]+","");
+        return t.isBlank()?compare(raw):t;
+    }
+    private static List<String> blockTokens(D row){
+        var tokens=new LinkedHashSet<String>();
+        String title=compare(row.s("title"));
+        if(!title.isBlank())tokens.add("p:"+title.substring(0,Math.min(4,title.length())));
+        String core=normalizedTitleCore(row.s("title"));
+        if(!core.isBlank())tokens.add("c:"+core.substring(0,Math.min(4,core.length())));
+        String firstWord="",longestWord="";
+        for(String w:core.split("[^\\p{L}\\p{N}\\p{IsHan}]+")){
+            if(w.length()<3||TITLE_STOP_WORDS.contains(w))continue;
+            if(firstWord.isEmpty())firstWord=w;
+            if(w.length()>longestWord.length())longestWord=w;
+        }
+        if(!firstWord.isEmpty())tokens.add("w1:"+firstWord.substring(0,Math.min(12,firstWord.length())));
+        if(longestWord.length()>=5)tokens.add("wl:"+longestWord.substring(0,Math.min(12,longestWord.length())));
+        for(String author:authorNames(row)){
+            tokens.add("a:"+author.substring(0,Math.min(16,author.length())));
+            break;
+        }
+        if(tokens.isEmpty())tokens.add("p:");
+        return new ArrayList<>(tokens);
+    }
+    private static List<String> blocks(D row,long year){
+        var out=new ArrayList<String>();
+        for(String tok:blockTokens(row))out.add(keyId(row,year+":"+tok));
+        return out;
     }
     private void register(D row){
         String id=row.s("achievementId"),strong=strong(row);
@@ -61,9 +88,11 @@ final class Governance {
             if(!Records.visible(assigned)||!strong(assigned).equals(strong)||!keyId(assigned,strong).equals(keyId))
                 store.save("catalogKeys",keyId,d("achievementId",id));
         }
-        String block=block(row);D prior=store.find("catalogBlocks",block);
-        var ids=new LinkedHashSet<>(prior==null?List.of():prior.ids("achievementIds"));
-        if(ids.size()<250&&ids.add(id))store.save("catalogBlocks",block,d("achievementIds",new ArrayList<>(ids)));
+        for(String block:blocks(row,Records.year(row))){
+            D prior=store.find("catalogBlocks",block);
+            var ids=new LinkedHashSet<>(prior==null?List.of():prior.ids("achievementIds"));
+            if(ids.size()<2000&&ids.add(id))store.save("catalogBlocks",block,d("achievementIds",new ArrayList<>(ids)));
+        }
     }
     void ensureKeys(){
         if(store.find("meta","governance-keys")!=null)return;
@@ -130,17 +159,25 @@ final class Governance {
     private List<D> scoredCandidates(D row){
         var pool=new LinkedHashSet<String>();
         long year=Records.year(row);
-        String title=compare(row.s("title"));int length=Math.min(4,title.length());
-        String prefix=title.substring(0,length);
         for(long y:year>0?List.of(year,year-1,year+1):List.of(0L)){
-            D list=store.find("catalogBlocks",keyId(row,y+":"+prefix));
-            if(list!=null)pool.addAll(list.ids("achievementIds"));
+            for(String blk:blocks(row,y)){
+                D list=store.find("catalogBlocks",blk);
+                if(list!=null)pool.addAll(list.ids("achievementIds"));
+            }
         }
-        String stable=strong(row);
+        String stable=strong(row),selfId=row.s("achievementId");
         var possible=store.findMany("achievements",pool);
         return pool.stream().map(possible::get)
-            .filter(Records::visible).filter(v->stable.isBlank()||strong(v).isBlank())
-            .map(v->duplicateScoreDetail(row,v))
+            .filter(Records::visible)
+            .filter(v->selfId.isBlank()||!v.s("achievementId").equals(selfId))
+            .map(v->{
+                D score=duplicateScoreDetail(row,v);
+                String vs=strong(v);
+                if(!stable.isBlank()&&!vs.isBlank()&&!stable.equals(vs)){
+                    score=score.with("strongKeyConflict",true,"recommendation","MANUAL_REVIEW");
+                }
+                return score;
+            })
             .filter(s->((Number)s.get("score")).doubleValue()>=0.75||((Number)s.get("titleSim")).doubleValue()>=0.80&&((Number)s.get("yearSim")).doubleValue()==1.0)
             .sorted(Comparator.<D>comparingDouble(s->((Number)s.get("score")).doubleValue()).reversed().thenComparing(s->s.s("achievementId")))
             .limit(20).toList();

@@ -16,7 +16,7 @@ public interface Index {
     List<Projection> after(String cursor,int limit);
     Set<String> apply(List<Mutation> writes);
     D search(D q,Discovery filter);
-    static Index open(Settings s,Store store){return s.css().isBlank()?new Local(store):new Css(s);}
+    static Index open(Settings s,Store store){return s.css().isBlank()?new Local(store):new Css(s,store);}
     final class Local implements Index{
         final Store store;
         Local(Store store){this.store=store;}
@@ -68,11 +68,21 @@ public interface Index {
     }
     final class Css implements Index{
         private final Settings settings;
+        private final Store store;
         private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).followRedirects(HttpClient.Redirect.NEVER).build();
-        Css(Settings s){
-            settings=s;
+        Css(Settings s){this(s,null);}
+        Css(Settings s,Store store){
+            settings=s;this.store=store;
             URI url=URI.create(s.css());if(url.getHost()==null||url.getUserInfo()!=null||!Set.of("http","https").contains(url.getScheme()))throw new IllegalArgumentException("Invalid CSS endpoint");
             if(!s.cssIndex().matches("[a-z][a-z0-9._-]{2,70}"))throw new IllegalArgumentException("Invalid CSS index");
+        }
+        private void markUpdated(){
+            if(store==null)return;
+            try{store.tx(()->{store.save("meta","index",d("updated",time()));return null;});}catch(RuntimeException ignored){}
+        }
+        String lastUpdatedAt(){
+            if(store==null)return null;
+            try{D m=store.find("meta","index");return m==null?null:m.s("updated",null);}catch(RuntimeException e){return null;}
         }
         private HttpResponse<byte[]> request(String method,String path,Object data){
             return request(method,path,data==null?null:Json.bytes(data),"application/json");
@@ -183,6 +193,7 @@ public interface Index {
             if(!id.matches("[A-Za-z0-9_-]+"))throw ApiError.field("achievementId","Invalid ID.");
             int result=request("PUT",indexPath()+"/_doc/"+id+"?version_type=external_gte&version="+Math.max(1,version)+"&refresh=wait_for",doc).statusCode();
             if(result!=200&&result!=201&&result!=409)throw ApiError.unavailable();
+            markUpdated();
         }
         @Override public Set<String> apply(List<Mutation> writes){
             var body=new StringBuilder();
@@ -200,6 +211,7 @@ public interface Index {
                 D result=item.o("index");long status=result.n("status");
                 if(status==200||status==201||status==409)applied.add(result.s("_id"));
             }
+            if(!applied.isEmpty())markUpdated();
             return applied;
         }
         private Projection projection(D row){return new Projection(row.s("_id"),row.n("_version"),row.o("_source").b("isWithdrawn"));}
@@ -231,7 +243,7 @@ public interface Index {
             for(var id:q.ids("coauthorIds"))filter.add(d("term",d("authorIds",Records.scholarId(id))));
             var range=d();if(q.n("yearFrom")>0)range.put("gte",q.n("yearFrom"));if(q.n("yearTo")>0)range.put("lte",q.n("yearTo"));
             if(!range.isEmpty())filter.add(d("range",d("year",range)));
-            if(!q.s("q").isBlank())must.add(d("multi_match",d("query",q.s("q"),"fields",List.of("title^3","authorNames","abstractText"))));
+            if(!q.s("q").isBlank())must.add(d("multi_match",d("query",q.s("q"),"fields",List.of("title^3","paperKeywords^2","authorNames","abstractText"))));
             if(!q.s("authorName").isBlank())must.add(d("match",d("authorNames",q.s("authorName"))));
             String sortKey=q.s("sort");
             boolean hasTextQuery=!must.isEmpty();
@@ -252,7 +264,7 @@ public interface Index {
             if(envelope.b("timed_out")||envelope.o("_shards").n("failed")>0)throw ApiError.unavailable();
             D resultFacets=facets?logic.facets(envelope.o("aggregations")):null;
             return d("list",list,"total",h.get("total") instanceof Number n?n.longValue():h.o("total").n("value"),"page",p,"pageSize",s,
-                "facets",resultFacets,"dataUpdatedAt",null);
+                "facets",resultFacets,"dataUpdatedAt",lastUpdatedAt());
         }
         /**
          * SPEC-SEARCH-004 weighted ranking via ES/CSS function_score:

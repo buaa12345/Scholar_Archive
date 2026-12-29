@@ -16,11 +16,12 @@ interface Governance {id:string;taskId:string;status:string;version:number;resol
   candidateScores?:{achievementId:string;score:number;titleSim:number;authorOverlap:number;yearSim:number;venueSim:number;doiMatch:number;recommendation:string}[];
   resolvedDecision?:string;achievementId?:string;rawRef?:string}
 interface Observation {sourceId:string;sourceIdentifier:string;sourceVersion:number;capturedAt:string;license:string;result:string;rawRef:string}
-interface Audit {auditId?:string;actorAccountId:string;targetType:string;targetId:string;action:string;result:string;createdAt:string}
+interface Audit {logId?:string;auditId?:string;operatorId?:string|null;operatorRole?:string;actorAccountId?:string|null;actorRole?:string;targetType:string;targetId:string;action:string;result:string;createdAt:string}
 const route=useRoute(),router=useRouter()
 const audit=computed(()=>route.path==='/admin/audit')
 const auditPage=ref<Page<Audit>|null>(null),governance=ref<Page<Governance>|null>(null)
-const taskId=ref(''),status=ref(''),action=ref(''),targetId=ref(''),selected=ref<Governance|null>(null),reason=ref(''),title=ref('')
+const taskId=ref(''),status=ref(''),operatorId=ref(''),action=ref(''),targetType=ref(''),targetId=ref(''),resultFilter=ref(''),createdFrom=ref(''),createdTo=ref('')
+const selected=ref<Governance|null>(null),reason=ref(''),title=ref('')
 const candidateTarget=ref(''),patchText=ref(''),kind=ref<RecordType>('PAPER'),authorId=ref(''),authorName=ref(''),authorPosition=ref(0),institutionId=ref(''),fieldId=ref('')
 const provenance=ref<{bindings:{sourceId:string;sourceIdentifier:string}[];history:Page<Observation>}|null>(null)
 const loading=ref(false),loadError=ref(''),revision=ref(0)
@@ -31,11 +32,13 @@ watch(()=>[route.fullPath,revision.value],async(_url,_old,onCleanup)=>{
   const ctl=new AbortController();onCleanup(()=>ctl.abort())
   loading.value=true;loadError.value='';governance.value=null;auditPage.value=null;selected.value=null;provenance.value=null
   taskId.value=String(route.query.taskId??'');status.value=String(route.query.status??'QUARANTINED')
-  action.value=String(route.query.action??'');targetId.value=String(route.query.targetId??'')
+  operatorId.value=String(route.query.operatorId??'');action.value=String(route.query.action??'')
+  targetType.value=String(route.query.targetType??'');targetId.value=String(route.query.targetId??'')
+  resultFilter.value=String(route.query.result??'');createdFrom.value=String(route.query.createdFrom??'');createdTo.value=String(route.query.createdTo??'')
   try{
     const page=route.query.page??1
     if(audit.value){
-      const records=await api<Page<Audit>>('/admin/audit-logs'+qs({page,action:action.value,targetId:targetId.value}),{signal:ctl.signal})
+      const records=await api<Page<Audit>>('/admin/audit-logs'+qs({page,operatorId:operatorId.value,action:action.value,targetType:targetType.value,targetId:targetId.value,result:resultFilter.value,createdFrom:createdFrom.value,createdTo:createdTo.value}),{signal:ctl.signal})
       if(!ctl.signal.aborted)auditPage.value=records
     }else{
       const records=await api<Page<Governance>>('/admin/governance-records'+qs({page,status:status.value==='ALL'?'':status.value,taskId:taskId.value}),{signal:ctl.signal})
@@ -88,8 +91,16 @@ function showProvenance(id:string){return run(async()=>{
 <template>
   <div class="admin"><AdminNav /><section class="adminmain">
     <h1>{{audit?'Audit Log':'Data Governance'}}</h1>
-    <form v-if="audit" class="row pad-top" @submit.prevent="router.push(route.path+qs({action,targetId}))">
-      <label>Action <input v-model="action"></label><label>Target ID <input v-model="targetId"></label><button>Filter</button>
+    <form v-if="audit" class="row pad-top" @submit.prevent="router.push(route.path+qs({operatorId,action,targetType,targetId,result:resultFilter,createdFrom,createdTo}))">
+      <label>Operator <input v-model="operatorId" placeholder="Account ID"></label>
+      <label>Action <input v-model="action"></label>
+      <label>Target type <input v-model="targetType"></label>
+      <label>Target ID <input v-model="targetId"></label>
+      <label>Result <input v-model="resultFilter"></label>
+      <label>From <input v-model="createdFrom" type="date"></label>
+      <label>To <input v-model="createdTo" type="date"></label>
+      <button>Filter</button>
+      <button type="button" @click="router.push(route.path)">Reset</button>
     </form>
     <form v-else class="row pad-top" @submit.prevent="router.push(route.path+qs({taskId,status}))">
       <label>Job ID <input v-model="taskId"></label><label>Status <select v-model="status">
@@ -99,8 +110,9 @@ function showProvenance(id:string){return run(async()=>{
     <p v-if="loading" class="load" role="status">Loading…</p><p v-if="loadError||error" class="errorbox" role="alert">{{loadError||error}}</p>
     <div v-if="auditPage" class="table-scroll pad-top"><p v-if="!auditPage.list.length" class="empty">No audit entries match.</p>
       <table v-else><thead><tr><th>Time</th><th>Operator</th><th>Action</th><th>Target</th><th>Result</th></tr></thead><tbody>
-        <tr v-for="(item,i) in auditPage.list" :key="item.auditId??i"><td>{{item.createdAt}}</td><td>{{item.actorAccountId}}</td><td>{{item.action}}</td>
-          <td>{{item.targetType}} · {{item.targetId}}</td><td>{{item.result}}</td></tr>
+        <tr v-for="(item,i) in auditPage.list" :key="item.logId??item.auditId??i"><td>{{item.createdAt}}</td>
+          <td>{{item.operatorId??item.actorAccountId??'SYSTEM'}} <span v-if="item.operatorRole??item.actorRole" class="small muted">({{item.operatorRole??item.actorRole}})</span></td>
+          <td>{{item.action}}</td><td>{{item.targetType}} · {{item.targetId}}</td><td>{{item.result}}</td></tr>
       </tbody></table><PageLinks v-bind="auditPage" /></div>
     <div v-if="governance" class="table-scroll pad-top"><p v-if="!governance.list.length" class="empty">No records match.</p>
       <table v-else><thead><tr><th>Record</th><th>Job</th><th>Status</th><th>Issue</th><th>Action</th></tr></thead><tbody>

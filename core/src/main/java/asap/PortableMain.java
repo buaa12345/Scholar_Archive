@@ -21,12 +21,16 @@ public final class PortableMain {
         }
         Api api=new Api(s,ObjectsStore.local(s),Auth.PORTABLE,null);
         boolean worker=s.role()==CRAWL_EXECUTOR||s.role()==DATA_EXECUTOR;
-        ScheduledExecutorService executor=worker||s.role()==ONLINE?Executors.newSingleThreadScheduledExecutor():null;
+        ScheduledExecutorService executor=worker||s.role()==ONLINE||s.role()==CRAWL_CONTROL?Executors.newSingleThreadScheduledExecutor():null;
         if(worker)executor.scheduleWithFixedDelay(()->{
             try{if(s.role()==CRAWL_EXECUTOR)api.worker.crawl();else api.worker.data();}
             catch(RuntimeException e){System.err.println("Worker iteration failed: "+e.getClass().getSimpleName());}
         },200,360,TimeUnit.MILLISECONDS);
-        if(s.role()==ONLINE)executor.scheduleWithFixedDelay(api::refreshStatistics,500,5000,TimeUnit.MILLISECONDS);
+        if(s.role()==ONLINE){
+            executor.scheduleWithFixedDelay(api::refreshStatistics,500,5000,TimeUnit.MILLISECONDS);
+            executor.scheduleWithFixedDelay(api::runDailyMaintenance,60_000,3_600_000,TimeUnit.MILLISECONDS);
+        }
+        if(s.role()==CRAWL_CONTROL)executor.scheduleWithFixedDelay(api::runScheduledHarvest,15_000,60_000,TimeUnit.MILLISECONDS);
         var server=serve(s,api::handle);
         Runtime.getRuntime().addShutdownHook(new Thread(()->{server.stop(1);if(executor!=null)executor.shutdownNow();api.close();}));
     }

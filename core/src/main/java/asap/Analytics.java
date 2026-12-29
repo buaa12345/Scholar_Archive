@@ -259,9 +259,15 @@ final class Analytics {
     private static String normalizedKeyword(String value){return lower(value).replaceAll("\\s+"," ");}
 
     private record PeriodCounts(long total,long papers,Set<String> sources,Set<String> coverage,Set<String> versions,Set<String> rules,Map<String,Long> fields,
-                                Map<String,Long> keywords,Map<String,Map<Long,Long>> keywordYears,
+                                Map<String,Long> keywords,Map<String,Map<Long,Long>> keywordYears,Map<String,Map<String,Long>> keywordMonths,
                                 Map<TopicPair,Long> cooccurrence) {}
     private record TopicPair(String first,String second){}
+
+    private static String yearMonth(D row,long year){
+        String raw=row.o("paper").s("publicationDate");
+        if(raw.matches("\\d{4}-\\d{2}.*"))return raw.substring(0,7);
+        return String.format(Locale.ROOT,"%04d-01",Math.max(1000,year));
+    }
 
     private static PeriodCounts periodCounts(Iterable<D> rows,Period years,String classification,Set<String> selectedFields,
                                              String keyword,boolean collectTopics){
@@ -269,6 +275,7 @@ final class Analytics {
         Set<String> sources=new TreeSet<>(),coverage=new TreeSet<>(),versions=new TreeSet<>(),rules=new TreeSet<>();
         Map<String,Long> fields=new TreeMap<>(),keywords=new TreeMap<>();
         Map<String,Map<Long,Long>> trend=new HashMap<>();
+        Map<String,Map<String,Long>> monthly=new HashMap<>();
         Map<TopicPair,Long> cooccurrence=new HashMap<>();
         for(D row:rows){
             long year=Records.year(row);
@@ -283,11 +290,13 @@ final class Analytics {
             for(String field:fieldIds(row))if(selectedFields.isEmpty()||selectedFields.contains(field))fields.merge(field,1L,Long::sum);
             if(!row.s("type").equals("PAPER"))continue;
             papers++;
+            String ym=yearMonth(row,year);
             List<String> keys=new ArrayList<>(keywords(row));
             if(!keyword.isBlank()){
                 if(!keys.contains(keyword))continue;
                 keywords.merge(keyword,1L,Long::sum);
                 trend.computeIfAbsent(keyword,k->new TreeMap<>()).merge(year,1L,Long::sum);
+                monthly.computeIfAbsent(keyword,k->new TreeMap<>()).merge(ym,1L,Long::sum);
                 if(collectTopics)for(String other:keys){
                     int order=keyword.compareTo(other);
                     if(order!=0){
@@ -300,12 +309,62 @@ final class Analytics {
             for(String key:keys){
                 keywords.merge(key,1L,Long::sum);
                 trend.computeIfAbsent(key,k->new TreeMap<>()).merge(year,1L,Long::sum);
+                monthly.computeIfAbsent(key,k->new TreeMap<>()).merge(ym,1L,Long::sum);
             }
             if(collectTopics){
                 for(int i=0;i<keys.size();i++)for(int j=i+1;j<keys.size();j++)cooccurrence.merge(new TopicPair(keys.get(i),keys.get(j)),1L,Long::sum);
             }
         }
-        return new PeriodCounts(total,papers,sources,coverage,versions,rules,fields,keywords,trend,cooccurrence);
+        return new PeriodCounts(total,papers,sources,coverage,versions,rules,fields,keywords,trend,monthly,cooccurrence);
+    }
+
+    static D monthlyAnalytics(Map<String,Long> monthCounts,long currentCount){
+        var sorted=new TreeMap<String,Long>(monthCounts);
+        var months=new ArrayList<String>();
+        if(!sorted.isEmpty()){
+            java.time.YearMonth start=java.time.YearMonth.parse(sorted.firstKey());
+            java.time.YearMonth end=java.time.YearMonth.parse(sorted.lastKey());
+            java.time.YearMonth floor=end.minusMonths(119);
+            if(start.isBefore(floor))start=floor;
+            for(java.time.YearMonth m=start;!m.isAfter(end);m=m.plusMonths(1))months.add(m.toString());
+        }
+        var series=new ArrayList<D>(months.size());
+        double[] vals=new double[months.size()];
+        for(int i=0;i<months.size();i++){
+            long c=sorted.getOrDefault(months.get(i),0L);
+            vals[i]=c;
+            double sum=0;int win=0;
+            for(int j=Math.max(0,i-2);j<=i;j++){sum+=vals[j];win++;}
+            double ma3=Math.round((sum/win)*10000.0)/10000.0;
+            series.add(d("month",months.get(i),"count",c,"ma3",ma3));
+        }
+        Double growth6m=null;
+        if(vals.length>=2){
+            int half=Math.min(6,vals.length/2);
+            double recentAvg=0,prevAvg=0;
+            for(int i=vals.length-half;i<vals.length;i++)recentAvg+=vals[i];
+            for(int i=vals.length-2*half;i<vals.length-half;i++)prevAvg+=vals[i];
+            recentAvg/=half;prevAvg/=half;
+            if(prevAvg>0)growth6m=Math.round(((recentAvg-prevAvg)/prevAvg)*10000.0)/10000.0;
+        }
+        double zScore=0.0;
+        boolean isBurst=false;
+        if(vals.length>=2){
+            double latest=vals[vals.length-1];
+            double mean=0;
+            for(int i=0;i<vals.length-1;i++)mean+=vals[i];
+            mean/=(vals.length-1);
+            double var=0;
+            for(int i=0;i<vals.length-1;i++){double diff=vals[i]-mean;var+=diff*diff;}
+            double std=Math.sqrt(var/(vals.length-1));
+            if(std>0)zScore=(latest-mean)/std;
+            else if(latest>mean&&latest>=2)zScore=3.0;
+            zScore=Math.round(zScore*10000.0)/10000.0;
+            isBurst=zScore>=2.0&&latest>=2;
+        }
+        double growthFactor=growth6m==null?0.0:Math.max(0.0,Math.min(5.0,growth6m));
+        double heatScore=Math.round((Math.log1p(Math.max(0,currentCount))*0.6+growthFactor*0.4+(isBurst?0.5:0.0))*10000.0)/10000.0;
+        return d("monthlySeries",series,"growthRate6m",growth6m,"heatScore",heatScore,"zScore",zScore,"isBurst",isBurst);
     }
 
     private static D change(long before,long after,long beforeTotal,long afterTotal,String comparison){
@@ -352,9 +411,15 @@ final class Analytics {
         var fields=rankedUnion(before.fields,after.fields,max).stream().map(k->change(before.fields.getOrDefault(k,0L),
             after.fields.getOrDefault(k,0L),before.total,after.total,status).with("fieldId",k,"name",label(s.fields,k))).toList();
         var topicNames=keyword.isBlank()?rankedUnion(before.keywords,after.keywords,max):List.of(keyword);
-        var topics=topicNames.stream().map(k->change(before.keywords.getOrDefault(k,0L),
-            after.keywords.getOrDefault(k,0L),before.papers,after.papers,status).with("text",k,
-                "trend",trend(after.keywordYears.getOrDefault(k,Map.of())),"previousTrend",trend(before.keywordYears.getOrDefault(k,Map.of())))).toList();
+        var topics=topicNames.stream().map(k->{
+            Map<String,Long> mergedMonths=new TreeMap<>(before.keywordMonths.getOrDefault(k,Map.of()));
+            after.keywordMonths.getOrDefault(k,Map.of()).forEach((m,c)->mergedMonths.merge(m,c,Long::sum));
+            D ma=monthlyAnalytics(mergedMonths,after.keywords.getOrDefault(k,0L));
+            return change(before.keywords.getOrDefault(k,0L),after.keywords.getOrDefault(k,0L),before.papers,after.papers,status)
+                .with("text",k,"trend",trend(after.keywordYears.getOrDefault(k,Map.of())),"previousTrend",trend(before.keywordYears.getOrDefault(k,Map.of())))
+                .with("monthlySeries",ma.get("monthlySeries"),"growthRate6m",ma.get("growthRate6m"),
+                    "heatScore",ma.get("heatScore"),"zScore",ma.get("zScore"),"isBurst",ma.get("isBurst"));
+        }).toList();
         var keywords=topics.stream().filter(k->k.n("currentCount")>0)
             .map(k->d("text",k.s("text"),"count",k.n("currentCount"),"weight",share(k.n("currentCount"),after.papers))).toList();
         var pairs=after.cooccurrence.entrySet().stream().sorted(Map.Entry.<TopicPair,Long>comparingByValue().reversed()
@@ -422,30 +487,112 @@ final class Analytics {
             "nodeTotal",graph.nodeTotal,"edgeTotal",graph.edgeTotal),filters(q).with("scholarId",focus,"fieldId",field));
     }
 
-    // Weighted label propagation with a stable update order and a bounded number of passes.
-    private static Map<String,String> communities(Map<String,Map<String,Long>> neighbors){
-        var labels=new TreeMap<String,String>();
-        for(String node:neighbors.keySet())labels.put(node,node);
-        for(int pass=0;pass<20;pass++){
-            boolean changed=false;
-            for(String id:labels.keySet()){
-                Map<String,Long> votes=new TreeMap<>();
-                neighbors.get(id).forEach((neighbor,weight)->votes.merge(labels.get(neighbor),weight,Long::sum));
-                String current=labels.get(id),best=current;
-                long score=votes.getOrDefault(current,0L);
-                for(var vote:votes.entrySet())if(vote.getValue()>score){best=vote.getKey();score=vote.getValue();}
-                if(!best.equals(current)){labels.put(id,best);changed=true;}
+    // Deterministic Louvain modularity optimization (Phase 1 local moving + Phase 2 aggregation).
+    static Map<String,String> communities(Map<String,Map<String,Long>> neighbors){
+        if(neighbors.isEmpty())return Map.of();
+        List<String> origNodes=new ArrayList<>(new TreeSet<>(neighbors.keySet()));
+        int origN=origNodes.size();
+        Map<String,Integer> index=new HashMap<>();
+        for(int i=0;i<origN;i++)index.put(origNodes.get(i),i);
+        int n=origN;
+        @SuppressWarnings("unchecked")
+        Map<Integer,Double>[] adj=new Map[n];
+        double m2=0.0;
+        for(int i=0;i<n;i++){
+            adj[i]=new TreeMap<>();
+            Map<String,Long> row=neighbors.getOrDefault(origNodes.get(i),Map.of());
+            for(var e:row.entrySet()){
+                Integer j=index.get(e.getKey());
+                if(j!=null&&e.getValue()>0){
+                    double w=e.getValue().doubleValue();
+                    adj[i].merge(j,w,Double::sum);
+                    m2+=w;
+                }
             }
-            if(!changed)break;
         }
+        int[] origToCurr=new int[origN];
+        for(int i=0;i<origN;i++)origToCurr[i]=i;
+        if(m2>0){
+            for(int level=0;level<10;level++){
+                int[] comm=new int[n];
+                double[] deg=new double[n],sigmaTot=new double[n];
+                for(int i=0;i<n;i++){
+                    comm[i]=i;
+                    double ki=0.0;
+                    for(double w:adj[i].values())ki+=w;
+                    deg[i]=ki;sigmaTot[i]=ki;
+                }
+                boolean movedAny=false;
+                for(int pass=0;pass<30;pass++){
+                    boolean changed=false;
+                    for(int i=0;i<n;i++){
+                        int oldC=comm[i];
+                        double ki=deg[i];
+                        sigmaTot[oldC]-=ki;
+                        Map<Integer,Double> neighWeights=new TreeMap<>();
+                        neighWeights.put(oldC,0.0);
+                        for(var e:adj[i].entrySet()){
+                            int j=e.getKey();
+                            if(j!=i)neighWeights.merge(comm[j],e.getValue(),Double::sum);
+                        }
+                        int bestC=oldC;
+                        double bestGain=Double.NEGATIVE_INFINITY;
+                        for(var e:neighWeights.entrySet()){
+                            int c=e.getKey();
+                            double gain=e.getValue()-(sigmaTot[c]*ki)/m2;
+                            if(gain>bestGain+1e-12||(Math.abs(gain-bestGain)<=1e-12&&c<bestC)){
+                                bestGain=gain;bestC=c;
+                            }
+                        }
+                        comm[i]=bestC;
+                        sigmaTot[bestC]+=ki;
+                        if(bestC!=oldC){changed=true;movedAny=true;}
+                    }
+                    if(!changed)break;
+                }
+                if(!movedAny)break;
+                Map<Integer,Integer> renumber=new TreeMap<>();
+                for(int i=0;i<n;i++)renumber.computeIfAbsent(comm[i],k->renumber.size());
+                int nextN=renumber.size();
+                for(int o=0;o<origN;o++)origToCurr[o]=renumber.get(comm[origToCurr[o]]);
+                if(nextN==n)break;
+                @SuppressWarnings("unchecked")
+                Map<Integer,Double>[] nextAdj=new Map[nextN];
+                for(int i=0;i<nextN;i++)nextAdj[i]=new TreeMap<>();
+                for(int i=0;i<n;i++){
+                    int ci=renumber.get(comm[i]);
+                    for(var e:adj[i].entrySet()){
+                        int cj=renumber.get(comm[e.getKey()]);
+                        nextAdj[ci].merge(cj,e.getValue(),Double::sum);
+                    }
+                }
+                adj=nextAdj;n=nextN;
+            }
+        }
+        Map<Integer,String> canonical=new HashMap<>();
+        for(int o=0;o<origN;o++)canonical.putIfAbsent(origToCurr[o],origNodes.get(o));
+        var labels=new TreeMap<String,String>();
+        for(int o=0;o<origN;o++)labels.put(origNodes.get(o),canonical.get(origToCurr[o]));
         return labels;
+    }
+
+    D precomputeRecommendations(int topK){
+        int k=Math.max(1,topK);
+        return store.readSnapshot(()->{
+            Snapshot s=snapshot();
+            var computed=Recommendations.precomputeTopK(s.rows,s.scholars.get().keySet(),k);
+            for(var entry:computed.entrySet())s.cached("related-top"+k+":"+entry.getKey(),entry::getValue);
+            return d("count",computed.size(),"topK",k,"snapshotVersion",s.revision);
+        });
     }
 
     D related(String id,long limit){
         return store.readSnapshot(()->{
             Snapshot s=snapshot();
             D origin=records.achievement(id);
-            return s.cached("related:"+id+":"+limit,()->Recommendations.related(origin,s.rows,s.scholars.get().keySet(),limit));
+            long topK=Math.max(20,limit);
+            D full=s.cached("related-top"+topK+":"+id,()->Recommendations.related(origin,s.rows,s.scholars.get().keySet(),topK));
+            return Recommendations.slice(full,limit);
         });
     }
 }

@@ -145,8 +145,12 @@ public final class Portal {
             }
             String outcome=approved?"APPROVED":rejected?"REJECTED":"RETURNED",rid=id("R");
             D next=old.with("status",outcome,"reviewedAt",time(),"reviewComment",comment,"reviewSyncStatus","APPLIED","updatedAt",time(),"version",old.n("version")+1);
-            if(rejected)next=next.with("appealUntil",old.n("appealCount")==0?Auth.epoch()+7*86400:0,"coolingUntil",Auth.epoch()+30*86400,
-                "originalRejectReviewerId",old.s("originalRejectReviewerId",c.account()));
+            if(rejected){
+                long appealDays=7;
+                try{appealDays=Math.max(1,Long.parseLong(Settings.get("ASAP_APPEAL_DEADLINE_DAYS","7")));}catch(NumberFormatException ignored){}
+                next=next.with("appealUntil",old.n("appealCount")==0?Auth.epoch()+appealDays*86400:0,"coolingUntil",Auth.epoch()+30*86400,
+                    "originalRejectReviewerId",old.s("originalRejectReviewerId",c.account()));
+            }
             store.save("claims",old.s("claimId"),next);
             store.save("claimReviews",rid,d("claimId",old.s("claimId"),"reviewId",rid,"reviewerAccountId",c.account(),"decision",decision,
                 "comment",comment,"checkedItems",c.body.ids("checkedItems"),"reviewedAt",time(),"sequence",next.n("version")));

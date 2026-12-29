@@ -178,9 +178,34 @@ public final class Changes {
                     "allowedActions",Set.of("RETURNED","REJECTED").contains(x.s("status"))&&x.s("accountId").equals(c.account())?List.of("RESUBMIT"):List.of()));
             }
             case "listAdminChangeApplications"->ok(applications(c,true));
-            case "listAuditLogs"->ok(Records.page(store.all("audit").stream().filter(a->List.of("actorAccountId","targetType","action","targetId","result").stream()
-                .allMatch(k->c.q.s(k).isBlank()||a.s(k).equals(c.q.s(k)))).sorted(Comparator.comparing((D a)->a.s("createdAt")).reversed()).toList(),c.q));
+            case "listAuditLogs"->{
+                String opId=c.q.s("operatorId",c.q.s("actorAccountId")).strip();
+                long fromMs=parseRangeBound(c.q.s("createdFrom"),false),toMs=parseRangeBound(c.q.s("createdTo"),true);
+                var filtered=store.all("audit").stream()
+                    .filter(a->opId.isBlank()||a.s("operatorId",a.s("actorAccountId")).equals(opId))
+                    .filter(a->List.of("targetType","action","targetId","result").stream().allMatch(k->c.q.s(k).isBlank()||a.s(k).equals(c.q.s(k))))
+                    .filter(a->{
+                        if(fromMs<=0&&toMs<=0)return true;
+                        long ts=Governance.sourceTime(d("updatedAt",a.s("createdAt")));
+                        return ts>0&&(fromMs<=0||ts>=fromMs)&&(toMs<=0||ts<=toMs);
+                    })
+                    .sorted(Comparator.comparing((D a)->a.s("createdAt")).reversed().thenComparing(Comparator.comparing((D a)->a.s("logId")).reversed()))
+                    .map(a->a.with("operatorId",a.get("operatorId")!=null?a.get("operatorId"):a.get("actorAccountId"),
+                        "operatorRole",a.s("operatorRole",a.s("actorRole","SYSTEM"))))
+                    .toList();
+                yield ok(Records.page(filtered,c.q));
+            }
             default->throw ApiError.missing();
         };
+    }
+    static long parseRangeBound(String raw,boolean endOfDay){
+        String v=raw==null?"":raw.strip();
+        if(v.isBlank())return 0;
+        if(v.matches("\\d{4}-\\d{2}-\\d{2}")){
+            long start=Governance.sourceTime(d("updatedAt",v));
+            return start>0?(endOfDay?start+86_400_000L-1:start):0;
+        }
+        long ts=Governance.sourceTime(d("updatedAt",v));
+        return ts>0?ts:0;
     }
 }

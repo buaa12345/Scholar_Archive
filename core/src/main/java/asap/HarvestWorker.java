@@ -194,12 +194,22 @@ public final class HarvestWorker {
         if(batchNo>=task.n("fetchBatches"))return store.tx(()->{
             D latest=store.require("tasks",task.s("taskId"));
             if(latest.n("version")!=task.n("version"))return true;
-            if(task.n("quarantinedCount")==0&&!task.b("truncated")){
+            if(task.n("quarantinedCount")==0){
                 D prior=store.find("watermarks",task.s("scopeKey"));
                 long previous=prior==null?0:prior.n("sourceWatermark");
-                store.save("watermarks",task.s("scopeKey"),d("sourceWatermark",Math.max(previous,task.n("sourceWatermark")),"confirmedAt",time()));
+                if(!task.b("truncated")){
+                    store.save("watermarks",task.s("scopeKey"),d("sourceWatermark",Math.max(previous,task.n("sourceWatermark")),
+                        "confirmedAt",time(),"hasBacklog",false,"resumeCursor","","resumeOffset",0));
+                }else{
+                    String nextCursor=task.s("nextCursor");
+                    long resumeOffset=0;
+                    try{if(nextCursor.matches("\\d+"))resumeOffset=Long.parseLong(nextCursor);}catch(NumberFormatException ignored){}
+                    store.save("watermarks",task.s("scopeKey"),d("sourceWatermark",previous,
+                        "confirmedAt",prior==null?null:prior.get("confirmedAt"),
+                        "hasBacklog",true,"resumeCursor",nextCursor,"resumeOffset",resumeOffset,"backlogUpdatedAt",time()));
+                }
             }
-            harvest.finish(task,"SUCCEEDED","errorCode",null,"errorMessage",null);return true;
+            harvest.finish(task,"SUCCEEDED","errorCode",null,"errorMessage",null,"hasBacklog",task.b("truncated"));return true;
         });
         D batch=store.require("harvestBatches",Harvest.batchId(task.s("taskId"),batchNo));
         List<D> versions=batch.rows("recordVersions");

@@ -9,7 +9,7 @@ public final class Harvest {
     static final Set<String> TERMINAL=Set.of("FAILED","STOPPED","SUCCEEDED");
     static final String[] DETAIL={"taskId","sourceId","sourceName","mode","status","phase","progress","phaseProgress","fetchedCount","processedCount","acceptedCount",
         "indexedCount","quarantinedCount","failedCount","estimatedTotal","executionAttempt","errorCode","errorMessage","checkpoint","version","startedAt","createdAt","finishedAt","pollAfterSeconds",
-        "scope","insertedCount","updatedCount","linkedCount","unchangedCount","staleCount","filteredCount","reviewCount","fetchBatches","governBatch","truncated"};
+        "scope","insertedCount","updatedCount","linkedCount","unchangedCount","staleCount","filteredCount","reviewCount","fetchBatches","governBatch","truncated","hasBacklog"};
     final Store store;
     final ObjectsStore objects;
     final Auth auth;
@@ -244,13 +244,23 @@ public final class Harvest {
             case "getCrawlTaskDiagnostics"->ok(diagnostics(task(c.p.s("taskId"))));
             case "listCrawlTasks"->{
                 var all=store.all("tasks");
-                var rows=all.stream().filter(a->List.of("sourceId","status","mode").stream().allMatch(k->q.s(k).isBlank()||q.s(k).equals(a.s(k))))
-                    .sorted(Comparator.comparing((D a)->a.s("createdAt")).reversed().thenComparing(a->a.s("taskId"))).map(Harvest::detail).toList();
+                long fromMs=Changes.parseRangeBound(q.s("createdFrom"),false),toMs=Changes.parseRangeBound(q.s("createdTo"),true);
+                var rows=all.stream()
+                    .filter(a->List.of("sourceId","status","mode").stream().allMatch(k->q.s(k).isBlank()||q.s(k).equals(a.s(k))))
+                    .filter(a->{
+                        if(fromMs<=0&&toMs<=0)return true;
+                        long ts=Governance.sourceTime(d("updatedAt",a.s("createdAt")));
+                        return ts>0&&(fromMs<=0||ts>=fromMs)&&(toMs<=0||ts<=toMs);
+                    })
+                    .sorted(Comparator.comparing((D a)->a.s("createdAt")).reversed().thenComparing(Comparator.comparing((D a)->a.s("taskId")).reversed()))
+                    .map(Harvest::detail).toList();
                 String today=time().substring(0,10);
                 var done=all.stream().filter(t->t.s("status").equals("SUCCEEDED")&&t.s("finishedAt").startsWith(today)).toList();
                 yield ok(Records.page(rows,q).with("summary",d("runningCount",all.stream().filter(Harvest::active).count(),"completedTodayCount",done.size(),
                     "attentionCount",all.stream().filter(t->Set.of("STOPPED","FAILED").contains(t.s("status"))).count(),
-                    "indexedTodayCount",done.stream().mapToLong(t->t.n("indexedCount")).sum(),"summaryAsOf",time())));
+                    "indexedTodayCount",done.stream().mapToLong(t->t.n("indexedCount")).sum(),
+                    "backlogCount",store.all("watermarks").stream().filter(w->w.b("hasBacklog")).count(),
+                    "summaryAsOf",time())));
             }
             case "startCrawlTask"->control(c,"start");
             case "stopCrawlTask"->control(c,"stop");

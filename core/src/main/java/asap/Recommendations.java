@@ -49,11 +49,42 @@ final class Recommendations {
 
     static D related(D origin,Iterable<D> publicRows,Set<String> publicScholars,long limit){
         Features base=features(origin,publicScholars);
+        return relatedWithFeatures(origin,base,publicRows,null,publicScholars,limit);
+    }
+
+    static Map<String,D> precomputeTopK(Iterable<D> publicRows,Set<String> publicScholars,int topK){
+        int k=Math.max(1,topK);
+        var rows=new ArrayList<D>();
+        var featureMap=new HashMap<String,Features>();
+        for(D row:publicRows){
+            if(row.b("isWithdrawn"))continue;
+            rows.add(row);
+            featureMap.put(row.s("achievementId"),features(row,publicScholars));
+        }
+        var precomputed=new LinkedHashMap<String,D>();
+        for(D origin:rows){
+            String id=origin.s("achievementId");
+            precomputed.put(id,relatedWithFeatures(origin,featureMap.get(id),rows,featureMap,publicScholars,k));
+        }
+        return precomputed;
+    }
+
+    static D slice(D full,long limit){
+        int max=(int)Math.max(1,limit);
+        List<D> items=full.rows("items"),explanations=full.rows("explanations");
+        if(items.size()<=max)return full;
+        return full.with("items",items.subList(0,max),"explanations",explanations.subList(0,Math.min(max,explanations.size())));
+    }
+
+    private static D relatedWithFeatures(D origin,Features base,Iterable<D> publicRows,Map<String,Features> preExtracted,Set<String> publicScholars,long limit){
         var order=Comparator.comparingDouble(Match::score).reversed().thenComparing(m->m.record.s("achievementId"));
         var matches=new PriorityQueue<Match>(order.reversed());
+        String originId=origin.s("achievementId");
         for(D row:publicRows){
-            if(row.s("achievementId").equals(origin.s("achievementId")))continue;
-            Features candidate=features(row,publicScholars);
+            String cid=row.s("achievementId");
+            if(cid.equals(originId)||row.b("isWithdrawn"))continue;
+            Features candidate=preExtracted!=null?preExtracted.get(cid):features(row,publicScholars);
+            if(candidate==null)candidate=features(row,publicScholars);
             double content=cosine(base,candidate),authors=overlap(base.authors,candidate.authors),fields=overlap(base.fields,candidate.fields);
             List<String> reasons=new ArrayList<>();
             if(content>0)reasons.add("CONTENT_SIMILARITY");
@@ -68,6 +99,8 @@ final class Recommendations {
         var ranked=matches.stream().sorted(order).toList();
         var items=ranked.stream().map(m->Records.summary(m.record)).toList();
         var explanations=ranked.stream().map(m->d("achievementId",m.record.s("achievementId"),"reasons",m.reasons)).toList();
-        return d("items",items,"explanations",explanations,"algorithmVersion","related-content-1");
+        D result=d("items",items,"explanations",explanations,"algorithmVersion","related-content-1");
+        if(preExtracted==null)return result;
+        return result.with("algorithmVersion","related-content-2","precomputedTopK",limit);
     }
 }

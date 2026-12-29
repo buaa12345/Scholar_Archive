@@ -78,6 +78,10 @@ public final class Evidence {
         for(String id:ids){
             D m=store.require("material",id);
             if(!m.s("accountId").equals(account)||!m.s("scholarId").equals(sid))throw ApiError.missing();
+            if(!m.s("status").equals("AVAILABLE")||m.s("objectKey").isBlank())
+                throw ApiError.of(40002,"An attachment has been purged or is no longer available.");
+            try{objects.get(m.s("objectKey"));}
+            catch(RuntimeException e){throw ApiError.of(40002,"An attachment file is missing or has been purged.");}
             if(!m.s("attachedTo").isBlank()&&!m.s("attachedTo").equals(allowLink))throw ApiError.conflict("An attachment is already used by another submission.");
             out.add(m);
         }
@@ -144,30 +148,32 @@ public final class Evidence {
         int purged=0;
         for(D m:store.all("material")){
             if(m.s("status").equals("PURGED"))continue;
-            String attached=m.s("attachedTo");
-            long closedMs;
-            if(attached.isBlank()){
-                closedMs=Governance.sourceTime(d("updatedAt",m.s("uploadedAt")));
-            }else{
-                D parent=store.find("claims",attached);
-                if(parent==null)parent=store.find("changes",attached);
-                if(parent==null)continue;
-                if(!Set.of("APPROVED","REJECTED","APPLIED").contains(parent.s("status")))continue;
-                closedMs=Governance.sourceTime(d("updatedAt",parent.s("reviewedAt",parent.s("updatedAt"))));
-            }
-            if(closedMs<=0||closedMs>cutoffMs)continue;
-            String key=m.s("objectKey");
-            if(!key.isBlank())objects.delete(key);
             String mid=m.s("materialId");
-            store.tx(()->{
+            String keyToDelete=store.tx(()->{
                 D current=store.find("material",mid);
                 if(current==null||current.s("status").equals("PURGED"))return null;
+                String attached=current.s("attachedTo");
+                long closedMs;
+                if(attached.isBlank()){
+                    closedMs=Governance.sourceTime(d("updatedAt",current.s("uploadedAt")));
+                }else{
+                    D parent=store.find("claims",attached);
+                    if(parent==null)parent=store.find("changes",attached);
+                    if(parent==null)return null;
+                    if(!Set.of("APPROVED","REJECTED","APPLIED").contains(parent.s("status")))return null;
+                    closedMs=Governance.sourceTime(d("updatedAt",parent.s("reviewedAt",parent.s("updatedAt"))));
+                }
+                if(closedMs<=0||closedMs>cutoffMs)return null;
+                String key=current.s("objectKey");
                 store.save("material",mid,current.with("status","PURGED","objectKey",null,"purgedAt",time(nowEpoch*1000)));
                 for(D tok:store.all("materialAccess"))if(tok.s("materialId").equals(mid))store.delete("materialAccess",tok.s("tokenHash",""));
                 auth.auditSystem("MATERIAL_RETENTION_PURGE","CLAIM_MATERIAL",mid,"SUCCESS");
-                return null;
+                return key;
             });
-            purged++;
+            if(keyToDelete!=null){
+                if(!keyToDelete.isBlank())objects.delete(keyToDelete);
+                purged++;
+            }
         }
         return purged;
     }

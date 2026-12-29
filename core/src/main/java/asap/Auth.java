@@ -149,13 +149,13 @@ public final class Auth {
         store.save("accounts",id,account);return account;
     }
     public void audit(Wire.Call c,String action,String type,String subject,String result){
-        String key=id("AU");
-        store.save("audit",key,d("logId",key,"actorAccountId",c.actor==null?null:c.actor.id,"actorRole",c.actor==null?"SYSTEM":c.actor.role,
+        String key=id("AU"),actorId=c.actor==null?null:c.actor.id,actorRole=c.actor==null?"SYSTEM":c.actor.role;
+        store.save("audit",key,d("logId",key,"actorAccountId",actorId,"actorRole",actorRole,"operatorId",actorId,"operatorRole",actorRole,
             "action",action,"targetType",type,"targetId",subject,"result",result,"traceId",c.trace,"createdAt",time()));
     }
     public void auditSystem(String action,String type,String subject,String result){
         String key=id("AU");
-        store.save("audit",key,d("logId",key,"actorAccountId",null,"actorRole","SYSTEM",
+        store.save("audit",key,d("logId",key,"actorAccountId",null,"actorRole","SYSTEM","operatorId",null,"operatorRole","SYSTEM",
             "action",action,"targetType",type,"targetId",subject,"result",result,"traceId",id("sys_"),"createdAt",time()));
     }
     /**
