@@ -4,6 +4,7 @@ import {useRoute,useRouter,RouterLink} from 'vue-router'
 import {api,current,qs,referenceNames} from './api'
 import type {Page,Researcher,RecordItem} from './api'
 import {recordTypes,typeLabel} from './catalog'
+const demo=import.meta.env.VITE_WORKFLOW_DEMO==='1'
 const route=useRoute(),router=useRouter()
 const query=ref(''),rows=ref<Page<Researcher>|null>(null),profile=ref<Researcher|null>(null),works=ref<Record<string,Page<RecordItem>>>({})
 const busy=ref(false),error=ref('')
@@ -30,13 +31,15 @@ watch(()=>[route.fullPath,current.value?.accountId],async(_url,_old,onCleanup)=>
   }catch(e){if(!ctl.signal.aborted)error.value=e instanceof Error?e.message:'Unable to load profiles.'}
   finally{if(!ctl.signal.aborted)busy.value=false}
 },{immediate:true})
-const accountClaim=computed(()=>!current.value||current.value.roles.includes('SCHOLAR'))
+const preview=import.meta.env.VITE_READ_ONLY==='1'
+const accountClaim=computed(()=>!preview&&(!current.value||current.value.roles.includes('SCHOLAR')))
 function claimHref(id:string){return '/claim/'+encodeURIComponent(id)}
 </script>
 <template>
 <div class="wrap">
   <div class="crumb"><RouterLink to="/search">Scholar Archive</RouterLink> / Public portal</div>
   <h1>{{profile?.name??(forClaim?'Profile Claim':'Researcher Profiles')}}</h1>
+  <p v-if="demo" class="small muted">Researcher profiles and claims use fictional course accounts and records.</p>
   <p v-if="busy" class="load" role="status">Loading…</p>
   <p v-if="error" class="errorbox" role="alert">{{error}}</p>
   <template v-if="!route.params.id">
@@ -54,7 +57,7 @@ function claimHref(id:string){return '/claim/'+encodeURIComponent(id)}
       <div class="between"><strong aria-live="polite">{{rows.total}} matching researchers</strong><RouterLink :to="route.path">Clear search</RouterLink></div>
       <p v-if="!rows.list.length" class="empty">No matching researchers.</p>
       <article class="result scholar-entry" v-for="p in rows.list" :key="p.scholarId">
-        <div class="between"><h3><RouterLink :to="'/scholar/'+encodeURIComponent(p.scholarId)">{{p.name}}</RouterLink></h3><span class="tag">{{p.bindingStatus==='CLAIMED'?'Claimed':'Available to review'}}</span></div>
+        <div class="between"><h3><RouterLink :to="'/scholar/'+encodeURIComponent(p.scholarId)">{{p.name}}</RouterLink></h3><span v-if="!preview" class="tag">{{p.bindingStatus==='CLAIMED'?'Claimed':'Available to review'}}</span></div>
         <p>{{p.title??''}} · {{referenceNames(p.institutions)}}</p><p class="small muted">{{referenceNames(p.fields)}} · {{p.orcid??'No public ORCID'}}</p>
         <RouterLink v-if="forClaim&&accountClaim&&p.bindingStatus!=='CLAIMED'" class="action-link" :to="claimHref(p.scholarId)">Claim this profile</RouterLink>
       </article>

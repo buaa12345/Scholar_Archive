@@ -1,5 +1,5 @@
 import {ref} from 'vue'
-import {api} from './api'
+import {api,uid} from './api'
 
 export function message(error:unknown){return error instanceof Error?error.message:'The request could not be completed.'}
 
@@ -13,7 +13,7 @@ export function useMutation(){
   }
   async function write<T>(path:string,body:object,method='POST'){
     const fingerprint=JSON.stringify([path,method,body])
-    if(fingerprint!==previous){key=crypto.randomUUID();previous=fingerprint}
+    if(fingerprint!==previous){key=uid();previous=fingerprint}
     const data=await api<T>(path,{method,body,idem:key})
     previous=''
     return data

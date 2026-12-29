@@ -2,6 +2,7 @@
 import {computed,ref} from 'vue'
 import {useRoute,useRouter,RouterLink} from 'vue-router'
 import {api,current,login,qs} from './api'
+const demo=import.meta.env.VITE_WORKFLOW_DEMO==='1'
 const route=useRoute(),router=useRouter()
 const isSignup=computed(()=>route.path==='/register')
 const username=ref(''),password=ref(''),confirmation=ref(''),email=ref(''),realName=ref('')
@@ -21,7 +22,7 @@ async function submit(){
       await router.push('/login'+qs({next:next()}))
     }else{
       await login(username.value.trim(),password.value)
-      const target=route.query.next?next():current.value?.roles.includes('ADMIN')?'/admin/tasks':'/profile-claim'
+      const target=route.query.next?next():current.value?.roles.includes('ADMIN')?(demo?'/admin/claims':'/admin/tasks'):'/profile-claim'
       await router.push(target)
     }
   }catch(e){error.value=e instanceof Error?e.message:'The request failed.'}
@@ -32,6 +33,7 @@ async function submit(){
   <div class="wrap">
     <div class="crumb"><RouterLink to="/search">Scholar Archive</RouterLink> / Account</div>
     <h1>{{isSignup?'Create a researcher account':'Sign in to Scholar Archive'}}</h1>
+    <p v-if="demo" class="small muted">Use a fictional name and a password created for this course demo.</p>
     <div class="rightgrid section-gap">
       <form class="compact-form" @submit.prevent="submit">
         <p v-if="notice" class="notice" role="status">{{notice}}</p><p v-if="error" class="errorbox" role="alert">{{error}}</p>

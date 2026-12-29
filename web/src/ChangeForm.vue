@@ -47,7 +47,7 @@ watch(()=>route.fullPath,async(_path,_old,onCleanup)=>{
   loading.value=true;loadError.value='';existing.value=null;record.value=null;owner.value='';kind.value='PAPER';displayId.value=''
   try{
     const id=route.params.id?encodeURIComponent(String(route.params.id)):''
-    const [owned,catalog,saved]=await Promise.all([api<{list:OwnedProfile[]}>('/profile-workspace',options),catalogOptions(ctl.signal),
+    const [owned,catalog,saved]=await Promise.all([api<{list:OwnedProfile[]}>('/profile-workspace',options),catalogOptions(ctl.signal,true),
       id?api<ChangeRequest>('/change-applications/'+id,options):Promise.resolve(undefined)])
     if(ctl.signal.aborted)return
     profiles.value=owned.list;fields.value=catalog.fields;institutions.value=catalog.institutions

@@ -1,0 +1,30 @@
+[Unit]
+Description=Scholar Archive isolated course workflow
+Requires=mysql.service
+After=mysql.service
+RequiresMountsFor=/data/scholar-demo-v1 /data/scholar-full-v1
+
+[Service]
+WorkingDirectory=/data/scholar-demo-v1
+DynamicUser=yes
+StateDirectory=scholar-demo-v1
+StateDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/var/lib/mysql -/run/mysqld -/data/openalex947
+IPAddressDeny=any
+IPAddressAllow=localhost
+EnvironmentFile=/data/scholar-demo-v1/private/runtime.env
+Environment=ASAP_BIND=127.0.0.1 ASAP_PORT=18442 ASAP_DATA_DIR=/var/lib/scholar-demo-v1 ASAP_MODE=local ASAP_SEED=false ASAP_DB_MIGRATE=false ASAP_ENABLE_LIVE_SOURCES=false ASAP_SCHEDULED_HARVEST_ENABLED=false ASAP_ORIGIN=https://120.46.130.134 ASAP_BLOB_MODE=file
+MemoryMax=1900M
+CPUQuota=200%
+Nice=5
+ExecStart=/usr/bin/java -Xms96m -Xmx780m -XX:ActiveProcessorCount=2 -Dsun.net.httpserver.maxReqTime=15 -Dsun.net.httpserver.maxRspTime=35 -Dsun.net.httpserver.maxConnections=80 -cp classes:/data/scholar-full-v1/classes:lib/*:/data/scholar-full-v1/lib/* asap.DemoMain /data/scholar-full-v1/index 10643341
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

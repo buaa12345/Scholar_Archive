@@ -12,10 +12,11 @@ import StatsRanking from './StatsRanking.vue'
 import CollaborationGraph from './CollaborationGraph.vue'
 import AdminNav from './AdminNav.vue'
 
+const full=import.meta.env.VITE_FULL_INDEX==='1'
 const route=useRoute(),router=useRouter()
 const admin=computed(()=>route.path.startsWith('/admin/'))
-const view=computed(()=>admin.value||route.query.view==='network'?'network':route.query.view==='hotspots'?'hotspots':'overview')
-const tabs=[{id:'overview',label:'Overview'},{id:'hotspots',label:'Field hotspots'},{id:'network',label:'Collaboration network'}]
+const view=computed(()=>admin.value||(!full&&route.query.view==='network')?'network':route.query.view==='hotspots'?'hotspots':'overview')
+const tabs=[{id:'overview',label:'Overview'},{id:'hotspots',label:full?'Compare years':'Field hotspots'},{id:'network',label:'Collaboration network'}].filter(tab=>!full||tab.id!=='network')
 const dashboard=ref<Dashboard>(),hotspots=ref<HotTopics>(),network=ref<Network>()
 const snapshot=computed(()=>dashboard.value??hotspots.value??network.value)
 const busy=ref(false),error=ref(''),inputError=ref(''),revision=ref(0)
@@ -158,7 +159,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
         </nav>
         <form class="card analytics-filters" @submit.prevent="submit">
           <div class="analytics-controls">
-            <label>Data scope <select v-model="draft.dataScope">
+            <label v-if="!full">Data scope <select v-model="draft.dataScope">
               <option value="ALL">All public records</option><option value="REAL">Real metadata</option><option value="SIMULATED">Simulated records</option>
             </select></label>
             <label>Research field <select v-model="draft.fieldId">
@@ -176,7 +177,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
             <label>From year <input v-model="draft.yearFrom" type="number" min="1000" max="2100"></label>
             <label>To year <input v-model="draft.yearTo" type="number" min="1000" max="2100"></label>
             <template v-if="view==='hotspots'">
-              <label>Paper keyword <input v-model="draft.keyword" type="search" maxlength="160" placeholder="Exact keyword, optional"></label>
+              <label>{{full?'Search terms':'Paper keyword'}} <input v-model="draft.keyword" type="search" maxlength="160" :placeholder="full?'Optional keywords':'Exact keyword, optional'" ></label>
               <label>Comparison from year <input v-model="draft.previousYearFrom" type="number" min="1000" max="2100"></label>
               <label>Comparison to year <input v-model="draft.previousYearTo" type="number" min="1000" max="2100"></label>
             </template>
@@ -189,7 +190,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
               </select></label>
             </template>
           </div>
-          <fieldset class="analytics-types"><legend>Record types</legend>
+          <fieldset v-if="!full" class="analytics-types"><legend>Record types</legend>
             <label v-for="(name,key) in recordTypes" :key="key"><input v-model="draft.types" :value="key" type="checkbox"> {{name}}</label>
           </fieldset>
           <p v-if="inputError||catalogError" class="errorbox" role="alert">{{inputError||catalogError}}</p>
@@ -206,19 +207,27 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
 
         <template v-if="dashboard">
           <div class="stats">
-            <div class="stat"><strong>{{dashboard.achievementCount}}</strong><span>Published records</span></div>
-            <div class="stat"><strong>{{dashboard.scholarCount}}</strong><span>Researchers</span></div>
-            <div class="stat"><strong>{{dashboard.institutionCount}}</strong><span>Institutions</span></div>
-            <div class="stat"><strong>{{dashboard.paperCitationCount}}</strong><span>Paper citations</span></div>
+            <div class="stat"><strong>{{dashboard.achievementCount.toLocaleString('en-US')}}</strong><span>Published records</span></div>
+            <div v-if="full" class="stat"><strong>{{dashboard.authorMentions?.toLocaleString('en-US')}}</strong><span>Author credits</span></div>
+            <div v-else class="stat"><strong>{{dashboard.scholarCount}}</strong><span>Researchers</span></div>
+            <div class="stat"><strong>{{dashboard.institutionCount.toLocaleString('en-US')}}</strong><span>Institutions</span></div>
+            <div class="stat"><strong>{{dashboard.paperCitationCount.toLocaleString('en-US')}}</strong><span>Paper citations</span></div>
           </div>
           <div class="analytics-pair">
             <section class="card">
-              <h2>Records by type</h2>
-              <ul class="type-bars">
+              <h2>{{full?'Records by source':'Records by type'}}</h2>
+              <ul v-if="full" class="type-bars">
+                <li v-for="entry in dashboard.sources" :key="entry.key">
+                  <div class="between"><RouterLink :to="drill({sources:entry.key})">{{entry.key}}</RouterLink>
+                    <strong>{{entry.count.toLocaleString('en-US')}}</strong></div>
+                  <div class="bar-track" aria-hidden="true"><i :style="{width:percent(entry.count/Math.max(1,dashboard.achievementCount))}"></i></div>
+                </li>
+              </ul>
+              <ul v-else class="type-bars">
                 <li v-for="item in dashboard.byType" :key="item.type">
                   <div class="between">
                     <RouterLink v-if="item.count" :to="drill({types:item.type})">{{typeLabel(item.type)}}</RouterLink>
-                    <span v-else>{{typeLabel(item.type)}}</span><strong>{{item.count}}</strong>
+                    <span v-else>{{typeLabel(item.type)}}</span><strong>{{item.count.toLocaleString('en-US')}}</strong>
                   </div>
                   <div class="bar-track" aria-hidden="true"><i :style="{width:(100*item.count/maxTypeCount)+'%'}"></i></div>
                 </li>
@@ -226,10 +235,10 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
             </section>
             <section class="card">
               <h2>Records by year</h2>
-              <div v-if="byYear.length" class="year-chart" aria-label="Published records by year">
-                <component v-for="item in byYear" :key="item.year" :is="item.count?'RouterLink':'span'" class="year-bar"
+              <div v-if="byYear.length" class="year-chart" :class="{recent:full}" aria-label="Published records by year">
+                <component v-for="item in (full?[...byYear].reverse():byYear)" :key="item.year" :is="item.count?'RouterLink':'span'" class="year-bar"
                   :to="item.count?drill({yearFrom:item.year,yearTo:item.year}):undefined" :aria-label="item.year+', '+item.count+' records'">
-                  <strong>{{item.count}}</strong>
+                  <strong>{{item.count.toLocaleString('en-US')}}</strong>
                   <span class="year-fill" aria-hidden="true" :style="{height:(7*item.count/maxYearCount)+'rem'}"></span>
                   <span>{{item.year}}</span>
                 </component>
@@ -238,7 +247,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
               <p v-if="dashboard.undatedCount" class="small muted">{{dashboard.undatedCount}} records have no year.</p>
             </section>
           </div>
-          <p class="small muted">Each record counts once in the overview and once per assigned institution or field.
+          <p class="small muted"><template v-if="full">Each byline counts as one author credit. The same person can appear on multiple papers. Affiliations and fields reflect available metadata. </template>Each record counts once in the overview and once per assigned institution or field.
             {{dashboard.institutionAssignments}} institution assignments · {{dashboard.fieldAssignments}} field assignments.</p>
           <div class="analytics-pair">
             <StatsRanking title="Research field ranking" :list="dashboard.fields" :query="searchQuery" page-key="fieldPage" :route-query="route.query"/>
@@ -260,7 +269,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
           <p v-if="warnings[hotspots.comparison]" class="notice" role="status">{{warnings[hotspots.comparison]}}</p>
           <section class="card pad-top">
             <div class="between"><h2>Field activity</h2>
-              <RouterLink v-if="appliedField" :to="{path:'/stats',query:{...searchQuery,view:'network'}}">View field network</RouterLink>
+              <RouterLink v-if="!full&&appliedField" :to="{path:'/stats',query:{...searchQuery,view:'network'}}">View field network</RouterLink>
             </div>
             <p v-if="!hotspots.fields.length" class="empty">No field activity in these windows.</p>
             <div v-else class="analytics-table"><table>
@@ -273,7 +282,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
               </tr></tbody>
             </table></div>
           </section>
-          <div class="analytics-pair">
+          <div v-if="!full" class="analytics-pair">
             <section class="card">
               <h2>Paper keywords</h2>
               <p v-if="!hotspots.topics.length" class="empty">No indexed paper keywords in these windows.</p>
@@ -334,6 +343,9 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
 .bar-track{height:.55rem;border-radius:2px;background:#eee2d7;margin-top:.25rem}
 .bar-track i,.year-fill{display:block;background:#8b2131;border-radius:2px}
 .bar-track i{height:100%}
+.stat strong{font-size:clamp(1.1rem,2vw,1.7rem);font-variant-numeric:tabular-nums}
+.year-chart.recent{flex-direction:row-reverse;justify-content:flex-start}
+.year-chart.recent .year-bar{min-width:5.2rem}
 .year-chart{display:flex;align-items:flex-end;gap:.4rem;min-height:10rem;overflow-x:auto;padding:.35rem}
 .year-bar{display:grid;justify-items:center;gap:.22rem;flex:1 0 2.9rem;max-width:6rem;font-size:.85rem;text-align:center}
 .year-fill{width:100%;min-height:2px}

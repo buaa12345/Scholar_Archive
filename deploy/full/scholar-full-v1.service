@@ -1,0 +1,27 @@
+[Unit]
+Description=Scholar Archive public read-only snapshot
+After=network.target
+RequiresMountsFor=/data/scholar-full-v1
+
+[Service]
+Type=simple
+WorkingDirectory=/data/scholar-full-v1
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/var/lib/mysql -/run/mysqld -/data/openalex947
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+MemoryMax=2400M
+CPUQuota=200%
+Nice=10
+Environment=ASAP_BIND=0.0.0.0 ASAP_PORT=80 ASAP_SEED=false ASAP_DB_MIGRATE=false
+ExecStart=/usr/bin/java -Xms96m -Xmx1000m -XX:ActiveProcessorCount=2 -XX:+UseG1GC -Dsun.net.httpserver.maxReqTime=10 -Dsun.net.httpserver.maxRspTime=35 -Dsun.net.httpserver.maxConnections=64 -cp classes:lib/* asap.Archive index 10643341
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10s
+
+[Install]
+WantedBy=multi-user.target

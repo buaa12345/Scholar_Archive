@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Scholar Archive IP certificate twice a day
+
+[Timer]
+OnCalendar=*-*-* 03,15:15:00
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

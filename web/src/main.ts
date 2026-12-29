@@ -49,6 +49,8 @@ const router=createRouter({history:createWebHashHistory(),routes:[
   {path:'/:pathMatch(.*)*',redirect:'/search'}
 ],scrollBehavior:(_to,_from,saved)=>saved??{top:0}})
 router.beforeEach(async to=>{
+  if(import.meta.env.VITE_READ_ONLY==='1'&&import.meta.env.VITE_FULL_INDEX==='1'&&to.path.startsWith('/scholar'))return '/search'
+  if(import.meta.env.VITE_READ_ONLY==='1'&&!/^\/(search|stats|record|scholar)(\/|$)/.test(to.path))return '/search'
   if(!to.meta.role&&!to.meta.signedIn)return
   await initializeAccount()
   if(!current.value)return {path:'/login',query:{next:to.fullPath}}
