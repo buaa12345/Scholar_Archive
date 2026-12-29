@@ -272,18 +272,14 @@ final class Governance {
     private Outcome correctExisting(D before,D source,D correction,String actor){
         String id=before.s("achievementId"),kind=before.s("type"),subtype=lower(kind);
         try{
-            D patch=correction.select("title","year","abstractText","authors","fields","institutions",subtype);
-            if(correction.o("source").containsKey("recordUrl"))
-                patch.put("source",correction.o("source").select("recordUrl"));
+            D patch=Records.reviewPatch(correction,kind);
             if(kind.equals("PAPER"))patch=Records.paperYearPatch(patch,before);
-            if(patch.isEmpty())return issue("VALIDATION","Supply a supported metadata change.",List.of());
             D normalized=normalize(Records.mergePatch(before,patch),source,new ArrayList<>());
             D fixed=d();
             patch.forEach((key,value)->{
                 if(normalized.containsKey(key))fixed.put(key,value instanceof Map<?,?>?
                     normalized.o(key).select(obj(value).keySet().toArray(String[]::new)):normalized.get(key));
             });
-            if(fixed.containsKey("source"))fixed.put("source",Records.mergePatch(before.o("source"),fixed.o("source")));
             if(DATE_FIELDS.stream().anyMatch(patch.o(subtype)::containsKey))
                 fixed.put("datePrecision",normalized.o("datePrecision"));
             var saved=records.publishReviewed(fixed,id,actor,"");

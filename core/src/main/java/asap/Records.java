@@ -103,6 +103,18 @@ public final class Records {
         }return list;
     }
     public record Published(D record,boolean changed){}
+    // A review may change the public link, but attribution and collection time come from the source.
+    static D reviewPatch(D content,String kind){
+        D patch=content.select("title","year","abstractText","authors","fields","institutions",lower(kind));
+        D source=content.o("source");
+        if(source.containsKey("recordUrl")){
+            String url=source.s("recordUrl").strip();
+            if(!url.isBlank()&&https(url)==null)throw ApiError.field("source.recordUrl","Use an HTTPS address for the public source.");
+            patch.put("source",d("recordUrl",url.isBlank()?null:url));
+        }
+        if(patch.isEmpty())throw ApiError.of(40002,"Supply a supported metadata change.");
+        return patch;
+    }
     // Resolve the submitted fields before merging, so an old top-level year cannot mask a correction.
     static D paperYearPatch(D patch){
         return paperYearPatch(patch,null);
@@ -192,7 +204,8 @@ public final class Records {
             if(natural.endsWith(":"))natural=kind+":"+lower(title)+"|"+year+"|"+lower(authors.get(0).s("name"));
             String dedup=sha(natural);
             String key=before==null?id("A-"):before.s("achievementId");
-            D src=merged.o("source");D cleanedSource=d("name",clean(src.s("name","Researcher submission"),100),
+            D src=before!=null&&!governed?mergePatch(before.o("source"),input.o("source").select("recordUrl")):merged.o("source");
+            D cleanedSource=d("name",clean(src.s("name","Researcher submission"),100),
                 "recordUrl",https(src.s("recordUrl")),"collectedAt",src.s("collectedAt",time()));
             Object inst=merged.containsKey("institutionIds")?merged.get("institutionIds"):merged.get("institutions");
             Object fld=merged.containsKey("fieldIds")?merged.get("fieldIds"):merged.get("fields");

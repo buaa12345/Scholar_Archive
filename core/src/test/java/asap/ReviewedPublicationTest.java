@@ -2,6 +2,7 @@ package asap;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -48,6 +49,37 @@ class ReviewedPublicationTest {
         records.publishReviewed(d("abstractText","Revised"),first.s("achievementId"),"reviewer","");
         assertThrows(ApiError.class,()->records.publishReviewed(pending,null,"reviewer",reviewed));
         assertEquals(1,records.published().size());
+    }
+
+    @Test void changingOnlyTheSourceLinkKeepsTheImportProvenance(){
+        D source=d("name","Primary archive","collectedAt","2025-01-02 09:00:00","recordUrl","https://example.test/old");
+        D original=records.publishGoverned(paper("Alice","10.1234/source").with("source",source),null,"import").record();
+        String id=original.s("achievementId");
+        D patch=d("source",d("recordUrl",null));
+        D updated=records.publishReviewed(patch,id,"reviewer","").record();
+        assertEquals(source.with("recordUrl",null),updated.o("source"));
+        records.protectReview(id,patch);
+        D next=Records.mergePatch(original.with("source",source.with("collectedAt","2026-02-03 10:00:00")),
+            records.achievement(id).o("_overrides"));
+        assertEquals("2026-02-03 10:00:00",next.o("source").s("collectedAt"));
+        assertNull(next.o("source").get("recordUrl"));
+    }
+
+    @Test void legacyCorrectionsAreSearchableByTitleAndScholarWithoutChangingTheirPatch(){
+        D original=records.publishReviewed(paper("Alice","10.1234/search"),null,"reviewer","").record();
+        store.save("scholars","S1",d("scholarId","S1","name","Alice Chen"));
+        D change=d("applicationId","C1","accountId","owner","achievementId",original.s("achievementId"),
+            "scholarId","S1","changeType","CORRECTION","status","PENDING_REVIEW","changeContent",d("paper",d("citationCount",9)));
+        store.save("changes","C1",change);
+        var changes=new Changes(store,records,null,null);
+        for(String query:List.of("conference","Alice Chen","C1")){
+            var call=new Wire.Call(null,"listAdminChangeApplications","test",d(),d("q",query),d(),Map.of(),
+                new Auth.Actor("reviewer","ADMIN","","",d()));
+            var result=obj(changes.run(call).value());
+            assertEquals(1,result.n("total"),query);
+            assertEquals(original.s("title"),result.rows("list").get(0).s("title"));
+        }
+        assertEquals(change.o("changeContent"),store.require("changes","C1").o("changeContent"));
     }
 
     @Test void explicitNullCannotEraseOneCopyOfAKnownYear(){

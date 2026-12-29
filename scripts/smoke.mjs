@@ -113,6 +113,10 @@ await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achieve
 const correctedTitle='Plan C verified catalogue correction'
 const correction=await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,
   expectedVersion:mutable.version,changeContent:{title:correctedTitle,paper:{doi:'10.4321/archive-fixture',publicationYear:2025}}},researcher,201)
+const pendingCorrections=async q=>(await request('/admin/change-applications?changeType=CORRECTION&q='+encodeURIComponent(q),{token:admin})).list
+for(const q of [mutable.title,correctedTitle,'Demo New Researcher',correction.applicationId]){
+  assert.ok((await pendingCorrections(q)).some(item=>item.applicationId===correction.applicationId&&item.title===correctedTitle))
+}
 await request('/change-applications/'+correction.applicationId,{token:rival,code:404,appCode:40401})
 assert.equal((await request('/achievements/'+publishedId)).title,mutable.title)
 await post('/admin/change-applications/'+correction.applicationId+'/review',{decision:'RETURN',expectedVersion:correction.version,comment:'Confirm the source.'},admin)
@@ -167,6 +171,23 @@ assert.equal(firstPage.total,3)
 assert.equal(firstPage.list[0].achievementId,secondId)
 assert.notEqual((await request(sorted+'&page=2')).list[0].achievementId,secondId)
 assert.equal((await request(sorted+'&page=4')).list.length,0)
+const linkRequest={changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,expectedVersion:corrected.version}
+await post('/change-applications',{...linkRequest,changeContent:{source:{recordUrl:'invalid'}}},researcher,400,randomUUID(),40001)
+await post('/change-applications',{...linkRequest,changeContent:{award:{awardName:'Wrong type'}}},researcher,400,randomUUID(),40002)
+const recordUrl='https://example.test/updated'
+const link=await post('/change-applications',{...linkRequest,
+  changeContent:{source:{...corrected.source,recordUrl}}},researcher,201)
+assert.deepEqual((await request('/change-applications/'+link.applicationId,{token:researcher})).changeContent,{source:{recordUrl}})
+assert.equal((await pendingCorrections(correctedTitle)).find(a=>a.applicationId===link.applicationId)?.title,correctedTitle)
+assert.equal((await request('/change-applications/mine',{token:researcher})).list.find(a=>a.applicationId===link.applicationId)?.title,correctedTitle)
+assert.ok(!(await request('/change-applications/mine',{token:rival})).list.some(a=>a.applicationId===link.applicationId))
+await approvePaper(link)
+await appliedPaper(link)
+const linked=await request('/achievements/'+publishedId)
+assert.deepEqual(linked.source,{...corrected.source,recordUrl})
+assert.deepEqual(linked.paper,corrected.paper)
+assert.ok(!(await pendingCorrections(link.applicationId)).length)
+console.log('PASS searchable correction history and link-only updates preserve source metadata')
 console.log('PASS independent same-title records, duplicate review, synchronized years and profile pagination')
 
 const template=new FormData();template.set('sourceId','DS-TEMPLATE')

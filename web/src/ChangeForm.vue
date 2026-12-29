@@ -104,7 +104,7 @@ function content(){
   if(sourceUrl.value.trim()!==String(before?.source?.recordUrl??'')){
     const recordUrl=sourceUrl.value.trim()?externalLink(sourceUrl.value.trim()):null
     if(sourceUrl.value.trim()&&!recordUrl)throw Error('Use an HTTPS address for the public source.')
-    changes.source={...before?.source,recordUrl}
+    changes.source={recordUrl}
   }
   if(institutionIds.value.join()!==(before?.institutions??[]).map(i=>i.institutionId).join())changes.institutions=institutionIds.value.map(id=>({institutionId:id,name:institutions.value.find(i=>i.institutionId===id)?.name??id}))
   if(fieldIds.value.join()!==(before?.fields??[]).map(i=>i.fieldId).join())changes.fields=fieldIds.value.map(id=>({fieldId:id,name:fields.value.find(i=>i.value===id)?.label.trim()??id}))

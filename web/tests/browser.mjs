@@ -134,7 +134,12 @@ try{
     }
     await button(owner,'Submit for review').click()
     await owner.waitForURL(/#\/changes\/[^/]+$/)
-    await admin.goto(owner.url().replace('#/changes/','#/admin/changes/'))
+    await visit(admin,'admin/changes','Record change review')
+    assert.equal(await admin.getByRole('combobox',{name:'Status',exact:true}).inputValue(),'PENDING_REVIEW')
+    await admin.getByLabel('Title, scholar or request ID').fill('Browser change request')
+    await button(admin,'Filter').click()
+    await admin.waitForURL(/#\/admin\/changes\?.*q=/)
+    await admin.getByRole('link',{name:'Browser change request',exact:true}).click()
     await admin.getByLabel('Reviewer feedback').fill('Confirm removals')
     await button(admin,'Return for changes').click()
     await admin.getByRole('status').filter({hasText:'Returned for changes'}).waitFor()
@@ -148,7 +153,7 @@ try{
     assert.equal(response.status(),200)
     const patch=response.request().postDataJSON().changeContent
     assert.equal(patch.abstractText,null)
-    assert.equal(patch.source.recordUrl,null)
+    assert.deepEqual(patch.source,{recordUrl:null})
     assert.deepEqual(patch.paper,{doi:null,citationCount:null})
     console.log('PASS returned corrections preserve explicit removals and untouched metadata')
     console.log('PASS workspace editing, source validation and record review')
