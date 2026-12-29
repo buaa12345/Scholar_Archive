@@ -48,7 +48,7 @@ public final class HarvestBatchCheck {
                 continue;
             }
             records.add(d("type","PAPER","sourceIdentifier","checkpoint-"+i,"updatedAt","2026-11-28T09:00:00Z","year",2025,
-                "title","Checkpoint fixture "+i,"isSimulated",true,"authors",List.of("Fixture Contributor"),"fields",List.of(i==0?"F0701":"UNKNOWN"),"institutions",List.of("BUAA"),
+                "title",i==0?"Checkpoint fixture 0":"Unclassified survey 1000","isSimulated",true,"authors",List.of("Fixture Contributor"),"fields",List.of(i==0?"F0701":"UNKNOWN"),"institutions",List.of("BUAA"),
                 "paper",d("doi","10.4242/checkpoint-"+i,"publicationYear",2025)));
         }
         D source=d("sourceId",SOURCE,"name","Checkpoint fixture","enabled",true,"whitelistStatus","APPROVED",

@@ -196,6 +196,7 @@ try{
     await admin.getByLabel('Institutional email',{exact:true}).check()
     await admin.getByLabel('Identity evidence',{exact:true}).check()
     await button(admin,'Approve and grant access').click()
+    await button(admin,'Confirm and submit').click()
     await admin.getByText('Approved',{exact:true}).first().waitFor()
     console.log('PASS registration, private draft, offline email, evidence and administrator approval')
     await coverage.save([guest,scholar,admin,owner,applicant])
