@@ -287,11 +287,18 @@ public final class HarvestWorker {
                 D source=harvest.source(row.s("sourceId",store.require("tasks",row.s("taskId")).s("sourceId")));
                 D raw=Records.mergePatch(row.o("candidate"),event.o("correction"));governance.ensureKeys();
                 String action=event.s("decision","CORRECT"),prior=row.s("achievementId");
-                var outcome=governance.process(raw,source,row.s("rawRef"),event.s("actor"),action,event.s("targetAchievementId"),prior,event.o("correction"));
                 D result=row.with("resolutionPending",false,"version",row.n("version")+1,"updatedAt",time());
+                if(event.containsKey("expectedAchievementVersion")){
+                    D latest=store.find("achievements",prior);
+                    if(latest==null||latest.n("version")!=event.n("expectedAchievementVersion")){
+                        store.save("governance",id,result.with("reason","The record changed during review. Check the latest record and retry."));
+                        store.delete("governanceEvents",id);
+                        return true;
+                    }
+                }
+                var outcome=governance.process(raw,source,row.s("rawRef"),event.s("actor"),action,event.s("targetAchievementId"),prior,event.o("correction"));
                 if(outcome.record()!=null){
                     String idAfter=outcome.record().s("achievementId");
-                    if(action.equals("CORRECT"))records.protectReview(idAfter,event.o("correction"));
                     result=result.with("status","RESOLVED","achievementId",idAfter,"previousAchievementId",prior,
                         "resolvedDecision",action,"candidate",raw,"indexVersion",outcome.record().n("version"),"indexedChange",outcome.indexed());
                 }else result=result.with("reason",outcome.issue()==null?"The record did not change.":outcome.issue().s("reason"));

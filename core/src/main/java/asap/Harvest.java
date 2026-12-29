@@ -284,8 +284,13 @@ public final class Harvest {
                     String target=c.body.s("targetAchievementId");
                     if(decision.equals("LINK")&&!old.ids("candidateAchievementIds").contains(target))
                         throw ApiError.field("targetAchievementId","Choose a candidate shown on this review.");
-                    store.save("governanceEvents",id,d("id",id,"actor",c.account(),"correction",c.body.o("correction"),
-                        "decision",decision,"targetAchievementId",target));
+                    D event=d("id",id,"actor",c.account(),"correction",c.body.o("correction"),
+                        "decision",decision,"targetAchievementId",target);
+                    if(decision.equals("CORRECT")&&!old.s("achievementId").isBlank()){
+                        D record=store.require("achievements",old.s("achievementId"));
+                        event.put("expectedAchievementVersion",record.n("version"));
+                    }
+                    store.save("governanceEvents",id,event);
                     next=next.with("resolutionPending",true);
                 }
                 store.save("governance",id,next);

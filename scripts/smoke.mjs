@@ -108,6 +108,8 @@ assert.equal((await request(workspace+'/achievements',{token:researcher})).list[
 assert.equal((await request('/stats/overview')).achievementCount,totalBefore)
 assert.equal((await request('/search/achievements?q=publication+check')).total,1)
 const mutable=(await request('/achievements/'+publishedId))
+await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,
+  expectedVersion:mutable.version,changeContent:{paper:{publicationYear:null}}},researcher,400,randomUUID(),40002)
 const correctedTitle='Plan C verified catalogue correction'
 const correction=await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,
   expectedVersion:mutable.version,changeContent:{title:correctedTitle,paper:{doi:'10.4321/archive-fixture',publicationYear:2025}}},researcher,201)

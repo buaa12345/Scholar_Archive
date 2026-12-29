@@ -50,6 +50,30 @@ class ReviewedPublicationTest {
         assertEquals(1,records.published().size());
     }
 
+    @Test void explicitNullCannotEraseOneCopyOfAKnownYear(){
+        D first=records.publishReviewed(paper("Alice","10.1234/year"),null,"reviewer","").record();
+        String id=first.s("achievementId");
+        D clear=d("paper",d("publicationYear",null));
+        assertEquals(40002,assertThrows(ApiError.class,()->records.publishReviewed(clear,id,"reviewer","")).code);
+        assertEquals(2024,records.achievement(id).o("paper").n("publicationYear"));
+        assertEquals(1,records.achievement(id).n("version"));
+        D revised=records.publishReviewed(clear.with("year",2026),id,"reviewer","").record();
+        assertEquals(2026,revised.o("paper").n("publicationYear"));
+        assertEquals(2026,revised.n("year"));
+    }
+
+    @Test void correctingOneYearCanReleaseAnUnboundSample(){
+        Governance governance=new Governance(store,records);
+        governance.ensureKeys();
+        D source=d("sourceId","synthetic","supportedTypes",List.of("PAPER"));
+        D sample=paper("Alice","10.1234/sample").with("sourceIdentifier","sample-1");
+        D patch=d("paper",d("publicationYear",2025));
+        var outcome=governance.process(Records.mergePatch(sample,patch),source,"fixture","reviewer","CORRECT","","",patch);
+        assertEquals("INSERTED",outcome.action());
+        assertEquals(2025,outcome.record().n("year"));
+        assertEquals(2025,outcome.record().o("paper").n("publicationYear"));
+    }
+
     @Test void eitherYearUpdatesSearchAndSurvivesFutureImports(){
         D original=records.publishGoverned(paper("Alice","10.1234/one"),null,"import").record();
         String id=original.s("achievementId");

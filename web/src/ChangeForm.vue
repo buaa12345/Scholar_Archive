@@ -21,17 +21,23 @@ const editableFields=computed(()=>detailFields[kind.value].filter(field=>field.k
 const eligible=computed(()=>record.value?profiles.value.filter(profile=>record.value?.authors?.some(author=>author.scholarId===profile.scholarId)):profiles.value)
 const recordValue=(key:string)=>record.value?.[typeKey(kind.value)]?.[key]
 
+// A returned patch can explicitly clear a field. Only omitted keys inherit the published value.
+function proposed(patch:Record<string,unknown>|undefined,key:string,fallback:unknown){
+  return patch&&Object.hasOwn(patch,key)?patch[key]:fallback
+}
 function fill(saved?:ChangeRequest){
   const patch=saved?.changeContent??{},rec=record.value
   const proposedDetails=patch[typeKey(kind.value)] as Record<string,unknown>|undefined
-  title.value=String(patch.title??rec?.title??'');year.value=String(patch.year??proposedDetails?.publicationYear??rec?.year??rec?.paper?.publicationYear??'');abstractText.value=String(patch.abstractText??rec?.abstractText??'')
-  sourceUrl.value=String((patch.source as {recordUrl?:string})?.recordUrl??rec?.source?.recordUrl??'')
+  title.value=String(patch.title??rec?.title??'')
+  year.value=String(patch.year??proposedDetails?.publicationYear??rec?.year??rec?.paper?.publicationYear??'')
+  abstractText.value=String(proposed(patch,'abstractText',rec?.abstractText)??'')
+  sourceUrl.value=String(proposed(patch.source as Record<string,unknown>|undefined,'recordUrl',rec?.source?.recordUrl)??'')
   statement.value=saved?.statement??'';materials.value=saved?.materials??[]
   authors.value=((patch.authors as Author[]|undefined)??rec?.authors??[]).map(a=>({...a}))
   institutionIds.value=((patch.institutions as Reference[]|undefined)??rec?.institutions??[]).flatMap(item=>item.institutionId?[item.institutionId]:[])
   fieldIds.value=((patch.fields as Reference[]|undefined)??rec?.fields??[]).flatMap(item=>item.fieldId?[item.fieldId]:[])
   detail.value=Object.fromEntries(editableFields.value.map(field=>{
-    const initial=proposedDetails?.[field.key]??recordValue(field.key)
+    const initial=proposed(proposedDetails,field.key,recordValue(field.key))
     return [field.key,Array.isArray(initial)?initial.join(', '):String(initial??'')]
   }))
 }
@@ -92,7 +98,7 @@ function content(){
   if(kind.value==='PAPER'&&year.value&&Number(year.value)!==before?.year)specific.publicationYear=Number(year.value)
   if(Object.keys(specific).length)changes[typeKey(kind.value)]=specific
   if(title.value.trim()!==String(before?.title??''))changes.title=title.value.trim()
-  if(abstractText.value.trim()!==String(before?.abstractText??''))changes.abstractText=abstractText.value.trim()
+  if(abstractText.value.trim()!==String(before?.abstractText??''))changes.abstractText=abstractText.value.trim()||null
   if(year.value&&Number(year.value)!==before?.year)changes.year=Number(year.value)
   if(!year.value&&before?.year)throw Error('Enter the corrected record year.')
   if(sourceUrl.value.trim()!==String(before?.source?.recordUrl??'')){

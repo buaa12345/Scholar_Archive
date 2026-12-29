@@ -235,6 +235,38 @@ assert.equal(issues[0].candidate.sourceIdentifier,'fixture-other')
 assert.ok(issues[0].warnings.some(w=>w.code==='UNCLASSIFIED'))
 assert.equal((await api('/admin/crawl-tasks/'+mathTask.taskId+'/report')).qualitySummary.unclassifiedCount,1)
 console.log('PASS F0701, institution alias, ORCID link and unclassified report')
+
+// Both old and secondary samples must be safe to classify after the primary record changes.
+const stale={...original,sourceIdentifier:'review-primary',title:'Review provenance sample',authors:['Earlier contributor'],
+  fields:[],paper:{doi:'10.4242/review-provenance',publicationYear:2024,citationCount:3}}
+const earlier=await json('DS-OPENALEX-FILE','earlier.json',[stale])
+const latest={...stale,title:'Review provenance latest',authors:['Current contributor'],fields:['F0812'],
+  updatedAt:'2026-11-27T09:00:00Z',paper:{...stale.paper,citationCount:81}}
+await json('DS-OPENALEX-FILE','latest.json',[latest])
+const secondary=await json('DS-DBLP-FILE','secondary.json',[{...stale,title:latest.title,sourceIdentifier:'review-secondary',
+  source:{name:'Secondary fixture'}}])
+assert.equal(secondary.linkedCount,1)
+const primaryId=(await lookup(latest.title)).list[0].achievementId
+const bindings=async()=>(await api('/admin/achievement-sources/'+primaryId)).bindings
+const baseline=await bindings()
+const initialCitations=(await stats()).paperCitationCount
+for(const [task,fieldId] of [[earlier,'F0701'],[secondary,'F0812']]){
+  const pendingIssue=(await actions(task,'PENDING_REVIEW')).list[0]
+  assert.equal(pendingIssue.achievementId,primaryId)
+  await resolve(pendingIssue,'CORRECT',{correction:{fields:[{fieldId,name:fieldId}]}})
+  await eventually(()=>actions(task,'RESOLVED'),r=>r.list.some(x=>x.id===pendingIssue.id))
+  const item=await api('/achievements/'+primaryId)
+  assert.equal(item.title,latest.title)
+  assert.equal(item.authors[0].name,'Current contributor')
+  assert.equal(item.source.name,latest.source.name)
+  assert.equal(item.paper.citationCount,81)
+  assert.equal(item.fields[0].fieldId,fieldId)
+  assert.deepEqual(await bindings(),baseline)
+  const indexed=await eventually(()=>lookup(latest.title),r=>r.list[0]?.fields[0]?.fieldId===fieldId)
+  assert.equal(indexed.list[0].citationCount,81)
+  assert.equal((await stats()).paperCitationCount,initialCitations)
+}
+console.log('PASS stale and secondary reviews preserve current authors, citations, index, totals and source bindings')
 await api('/admin/index-reconciliation',{method:'POST',status:202})
 const checked=await eventually(()=>api('/admin/index-reconciliation'),x=>['SUCCEEDED','FAILED'].includes(x.status))
 assert.equal(checked.status,'SUCCEEDED',JSON.stringify(checked))

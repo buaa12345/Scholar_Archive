@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static asap.Json.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -52,6 +53,35 @@ class Phase2AlignmentTest {
         store.save("fields", "F0830", d("fieldId", "F0830", "name", "Environmental Science"));
         store.save("fields", "F-OTHER", d("fieldId", "F-OTHER", "name", "Other"));
         governance.ensureKeys();
+    }
+
+    @Test
+    void queuedCorrectionRequiresAnotherReviewIfTheRecordChanges() {
+        D source = d("sourceId", "A", "name", "Fixture", "supportedTypes", List.of("PAPER"),
+            "enabled", true, "licenseSummary", "Test", "whitelistStatus", "APPROVED");
+        D sample = d("type", "PAPER", "title", "Original", "sourceIdentifier", "R1",
+            "authors", List.of("Alice"), "paper", d("publicationYear", 2024));
+        var initial = governance.process(sample, source, "fixture", "import", "", "", "", d());
+        String id = initial.record().s("achievementId");
+        store.save("sources", "A", source);
+        store.save("tasks", "T1", d("taskId", "T1", "sourceId", "A", "status", "SUCCEEDED"));
+        store.save("governance", "G1", initial.issue().with("id", "G1", "taskId", "T1", "sourceId", "A",
+            "achievementId", id, "candidate", sample, "version", 1, "status", "PENDING_REVIEW"));
+        D body = d("decision", "CORRECT", "comment", "Fix title", "expectedVersion", 1,
+            "correction", d("title", "Queued title"));
+        var req = new Wire.Request("POST", "/api/v1/admin/governance-records/G1/resolve", "",
+            Map.of("Content-Type", "application/json"), bytes(body), "127.0.0.1");
+        harvest.run(new Wire.Call(req, "resolveGovernanceRecord", "test", d("id", "G1"), d(), body,
+            Map.of(), new Auth.Actor("reviewer", "ADMIN", "", "", d())));
+        records.publishReviewed(d("title", "Newer title"), id, "editor", "");
+        var worker = new HarvestWorker(harvest, records, new Index.Local(store), new Changes(store, records, evidence, auth));
+        worker.data();
+        D issue = store.require("governance", "G1");
+        assertEquals("PENDING_REVIEW", issue.s("status"));
+        assertFalse(issue.b("resolutionPending"));
+        assertTrue(issue.s("reason").contains("changed during review"));
+        assertNull(store.find("governanceEvents", "G1"));
+        assertEquals("Newer title", records.achievement(id).s("title"));
     }
 
     @Test

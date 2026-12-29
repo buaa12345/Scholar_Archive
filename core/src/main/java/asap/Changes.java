@@ -49,7 +49,7 @@ public final class Changes {
             D content=c.body.o("changeContent");
             if(type.equals("CREATE")&&(content.s("title").isBlank()||content.o(kind.toLowerCase(Locale.ROOT)).isEmpty()))
                 throw ApiError.of(40002,"Enter the title and type-specific record fields.");
-            if(kind.equals("PAPER"))content=Records.paperYearPatch(content);
+            if(kind.equals("PAPER"))content=Records.paperYearPatch(content,before);
             var files=evidence.materials(c.account(),scholar,c.body.ids("materialIds"),original==null?"":id);
             D r=d("applicationId",id,"changeType",type,"achievementId",target.isBlank()?null:target,"scholarId",scholar,
                 "accountId",c.account(),"achievementType",kind,"changeContent",content,"statement",c.body.s("statement"),

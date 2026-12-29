@@ -105,9 +105,16 @@ public final class Records {
     public record Published(D record,boolean changed){}
     // Resolve the submitted fields before merging, so an old top-level year cannot mask a correction.
     static D paperYearPatch(D patch){
+        return paperYearPatch(patch,null);
+    }
+    static D paperYearPatch(D patch,D before){
         D paper=patch.o("paper");
         Object top=patch.get("year"),nested=paper.get("publicationYear");
-        if(top==null&&nested==null)return patch;
+        if(top==null&&nested==null){
+            if(before!=null&&year(before)>0&&(patch.containsKey("year")||paper.containsKey("publicationYear")))
+                throw ApiError.of(40002,"Enter the corrected publication year. An existing year cannot be cleared.");
+            return patch;
+        }
         long year=top!=null?patch.n("year"):paper.n("publicationYear");
         if(year<1000||year>2100||!sameYear(top,year)||!sameYear(nested,year))
             throw ApiError.of(40002,"Use the same whole year from 1000 to 2100 for the record and publication.");
@@ -152,7 +159,7 @@ public final class Records {
             D before=target==null?null:achievement(target);
             String kind=patch.s("type",before==null?"":before.s("type"));if(!TYPES.contains(kind))throw ApiError.of(40002,"Record type is invalid.");
             if(before!=null&&!kind.equals(before.s("type")))throw ApiError.of(40002,"Record type cannot change.");
-            D input=kind.equals("PAPER")?paperYearPatch(patch):patch;
+            D input=kind.equals("PAPER")?paperYearPatch(patch,before):patch;
             D merged=before==null?new D(input):before.with();merged.putAll(input);
             String title=clean(merged.s("title"),700);if(title.isBlank())throw ApiError.of(40002,"A title is required.");
             String subtype=kind.toLowerCase(Locale.ROOT);D typed=merged.o(subtype);
