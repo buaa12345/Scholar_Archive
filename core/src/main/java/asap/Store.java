@@ -45,6 +45,11 @@ public interface Store {
         return rows;
     }
     default String taxonomy(){return Analytics.taxonomyVersion(all("fields"));}
+    // OA-I is reserved for source-specific institutions. Do not use a name match to
+    // collapse two externally distinct institutions or scan them on each import.
+    default List<D> localInstitutions(){
+        return all("institutions").stream().filter(i->!i.s("institutionId").startsWith("OA-I")).toList();
+    }
     default List<D> scholarsBy(String value,boolean orcid,boolean visibleOnly){
         return all("scholars").stream().filter(s->!visibleOnly||Records.visible(s))
             .filter(s->orcid?Evidence.canonicalOrcid(s.s("orcid")).equals(value):
@@ -260,6 +265,10 @@ public interface Store {
         @Override public List<D> possibleAuthorRecords(String scholarId,List<String> aliases){
             return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM (SELECT DISTINCT work_id FROM asap_work_author WHERE scholar_id=?) a "+
                 "JOIN asap_document d ON d.bucket='achievements' AND d.id=a.work_id ORDER BY a.work_id",scholarId));
+        }
+        @Override public List<D> localInstitutions(){
+            return query(c->SqlCatalog.docs(c,"SELECT payload FROM asap_document WHERE bucket='institutions' "+
+                "AND (id<'OA-I' OR id>='OA-J') ORDER BY id"));
         }
         @Override public List<D> scholarsBy(String value,boolean orcid,boolean visibleOnly){
             String sql="SELECT d.payload FROM asap_scholar s JOIN asap_document d ON d.bucket='scholars' AND d.id=s.scholar_id WHERE "+

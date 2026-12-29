@@ -9,6 +9,7 @@ bash deploy/demo/build.sh "$stage/full" "$stage/demo"
 cp="$stage/full/classes:$stage/full/lib/*"
 javac --release 17 -cp "$cp" -d "$stage/full/classes" deploy/full/test/*.java
 java -cp "$cp" asap.SourceCheck
+java -cp "$cp" asap.MixedCheck "$stage/mixed"
 java -Xmx512m -cp "$cp" asap.SearchCheck "$stage/synthetic" build
 java -Xmx512m -cp "$cp" asap.SearchCheck "$stage/compact" build compact
 node deploy/full/test/burst.mjs "$cp" "$stage/synthetic"

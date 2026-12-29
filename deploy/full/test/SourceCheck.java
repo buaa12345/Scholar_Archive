@@ -14,7 +14,7 @@ import static asap.Json.*;
 public final class SourceCheck {
     private static final String WHEN="2026-01-02 03:04:05";
     private static String row(String id,String visibility){
-        return id+"\t"+stringify(d("achievementId",id,"type","PAPER","visibility",visibility,
+        return id+"\tPAPER\t"+stringify(d("achievementId",id,"type","PAPER","visibility",visibility,
             "isSimulated",false,"year",2024,"title","Synthetic row "+id,
             "paper",d("citationCount",3),"source",d("name","Test")))+"\n";
     }
@@ -79,6 +79,7 @@ public final class SourceCheck {
     public static void main(String[] args)throws Exception{
         String first=row("A-1","PUBLIC"),second=row("A-2","PUBLIC");
         check(first+second,true);
+        check(first+second.replace("\tPAPER\t","\tAWARD\t"),false);
         check(first,false);
         check(first+row("A-2","PRIVATE"),false);
         check(first+second.replace("\"citationCount\":3","\"citationCount\":2"),false);

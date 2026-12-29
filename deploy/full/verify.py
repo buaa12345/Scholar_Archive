@@ -27,7 +27,7 @@ def compare_progress(progress, expected):
     delta = progress["total"] - expected["records"]
     seconds = int((timestamp(progress["time"]) - timestamp(expected["asOf"])).total_seconds())
     print(json.dumps({"ingestCounter": progress["total"], "ingestAsOf": progress["time"],
-                      "indexedPapers": expected["records"], "snapshotAsOf": expected["asOf"],
+                      "indexedRecords": expected["records"], "snapshotAsOf": expected["asOf"],
                       "counterDifference": delta, "timestampDifferenceSeconds": seconds}))
 
 def verify(port, expected):
@@ -55,6 +55,16 @@ def verify(port, expected):
     require(stats['achievementCount'] == h['records'] ==
             sum(x['count'] for x in stats['byYear']) + stats['undatedCount'], "Year totals differ")
     require(stats['paperCitationCount'] == expected['citations'], "Citation total differs from source")
+    require(sum(x['count'] for x in stats['byType']) == h['records'], "Type totals differ")
+    for entry in stats['byType']:
+        kind = entry['type']
+        require(kind in ('PAPER', 'PATENT', 'PROJECT', 'AWARD'), "Unknown type")
+        result = api('search/achievements?pageSize=1&types=' + kind)
+        require(result['total'] == entry['count'], kind + " count differs")
+        if entry['count']:
+            row = result['list'][0]
+            detail = api('achievements/' + urllib.parse.quote(row['achievementId'], safe=''))
+            require(row['type'] == detail['type'] == kind and kind.lower() in detail, kind + " detail mismatch")
     require(sum(x['count'] for x in stats['sources']) == h['records'], "Source totals differ")
     for order in ('relevance', 'citations_desc', 'year_desc'):
         results = api('search/achievements?pageSize=2&sort=' + order)
@@ -64,11 +74,11 @@ def verify(port, expected):
         if order == 'year_desc':
             years = [r.get('year') or 0 for r in rows]
             require(years == sorted(years, reverse=True), "Year ordering incorrect")
-        if order == 'citations_desc':
+        if order == 'citations_desc' and rows:
             first = rows[0]
             detail = api('achievements/' + urllib.parse.quote(first['achievementId'], safe=''))
             require(first['achievementId'] == detail['achievementId'] and
-                    first.get('citationCount') == detail['paper'].get('citationCount'), "Detail mismatch")
+                    first.get('citationCount') == detail.get('paper', {}).get('citationCount'), "Detail mismatch")
     print('PASS verified portal, index, statistics, ordering and detail', h['dataVersion'])
 
 if __name__ == '__main__':

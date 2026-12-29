@@ -48,12 +48,12 @@ final class DiscoveryViews {
         var byYear=new ArrayList<D>();
         int total;
         if(text.isEmpty()){
-            total=archive.reader.numDocs();
-            archive.global.all.years.forEach((year,count)->{
+            total=Math.toIntExact(archive.global.types[0].count);
+            archive.global.types[0].years.forEach((year,count)->{
                 if(year>=1000&&year<=2100)byYear.add(d("year",year,"count",count));
             });
         }else{
-            var years=searcher.search(archive.query(d("q",text)),new CollectorManager<Years,Years>(){
+            var years=searcher.search(archive.query(d("q",text,"types",List.of("PAPER"))),new CollectorManager<Years,Years>(){
                 public Years newCollector(){return new Years();}
                 public Years reduce(Collection<Years> parts){
                     var result=new Years();
@@ -103,12 +103,13 @@ final class DiscoveryViews {
         var fields=archive.reader.storedFields();
         for(int id:ids){
             D row=archive.get(fields,id);
-            if(!row.s("achievementId").equals(paper.s("achievementId")))records.add(row);
+            if(row.s("type").equals("PAPER")&&!row.s("achievementId").equals(paper.s("achievementId")))records.add(row);
         }
         return Recommendations.related(paper,records,Set.of(),50);
     }
     static D galaxy(Archive archive,String id)throws IOException{
         D paper=archive.find(id);
+        if(!paper.s("type").equals("PAPER"))throw ApiError.missing();
         D relations=neighbors(archive,paper);
         var items=new ArrayList<D>();
         for(var row:relations.rows("items"))items.add(node(row));

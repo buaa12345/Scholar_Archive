@@ -6,18 +6,25 @@ import java.util.*;
 import static asap.Json.*;
 
 final class Governance {
-    private static final String RULE="catalog-v2";
+    private static final String RULE="catalog-v3";
     private static final Map<String,List<String>> SUBTYPE_FIELDS=Map.of(
         "paper",List.of("doi","publicationYear","publicationDate","journalOrConference","volume","issue","pages","keywords","citationCount"),
         "patent",List.of("patentNumber","publicationNumber","jurisdiction","applicationDate","authorizationDate","publicationDate","status"),
         "project",List.of("projectNumber","fundingSource","fundingAmount","currency","startDate","endDate","status"),
         "award",List.of("awardNumber","awardName","awardingBody","awardLevel","awardDate"));
     private static final List<String> DATE_FIELDS=List.of("publicationDate","applicationDate","authorizationDate","startDate","endDate","awardDate");
+    static D publicMetadata(D row,String subtype){
+        return row.o(subtype).select(SUBTYPE_FIELDS.get(subtype).toArray(String[]::new));
+    }
     final Store store;
     final Records records;
     record Outcome(String action,D record,D issue,boolean indexed){}
 
-    Governance(Store store,Records records){this.store=store;this.records=records;}
+    private final List<D> batchDirectory;
+    Governance(Store store,Records records){this(store,records,null);}
+    Governance(Store store,Records records,List<D> directory){
+        this.store=store;this.records=records;this.batchDirectory=directory;
+    }
     static boolean simulated(D row){
         return row.b("isSimulated")||row.s("isSimulated").equalsIgnoreCase("true")||row.o("source").s("name").equals("课程模拟数据");
     }
@@ -223,7 +230,7 @@ final class Governance {
         String title=clean(raw.s("title"),700);
         if(title.isBlank())throw ApiError.field("title","A title is required.");
         String subtype=kind.toLowerCase(Locale.ROOT);
-        D typed=raw.o(subtype).select(SUBTYPE_FIELDS.get(subtype).toArray(String[]::new)),precision=d();
+        D typed=publicMetadata(raw,subtype),precision=d();
         for(String key:DATE_FIELDS){
             if(!typed.containsKey(key))continue;
             String value=typed.s(key).strip(),resolution=date(value);
@@ -261,7 +268,7 @@ final class Governance {
             if(known==null&&!name.isBlank()){
                 String compared=compare(name);
                 List<String> possible=store.scholarsBy(compared,false,true).stream().map(s->s.s("scholarId")).limit(20).toList();
-                if(!possible.isEmpty()||!sid.isBlank())warnings.add(d("field","authors","code","PERSON_REVIEW","value",name,"candidateIds",possible));
+                if(!possible.isEmpty()||!sid.isBlank()||matches.size()>1)warnings.add(d("field","authors","code","PERSON_REVIEW","value",name,"candidateIds",possible));
             }
             if(name.isBlank()&&known!=null)name=known.s("name");
             if(!name.isBlank()){
@@ -274,13 +281,37 @@ final class Governance {
         }
         if(people.isEmpty())throw ApiError.field("authors","At least one contributor is required.");
         var institutions=new LinkedHashSet<String>();
+        boolean sim=simulated(raw)||source.b("isSimulated");
+        boolean live=!sim&&source.s("adapter").equals("openalex");
+        var pending=new LinkedHashMap<String,D>();
+        List<D> directory=batchDirectory;
         for(Object item:Json.list(raw.get("institutions"))){
             String ref=item instanceof String s?s:obj(item).s("institutionId",obj(item).s("name"));
+            if(ref.isBlank())continue;
+            String external=obj(item).s("openAlexId");
+            if(live&&external.matches("I[1-9][0-9]{0,17}")){
+                if(directory==null)directory=store.localInstitutions();
+                List<String> verified=directory.stream().filter(i->external.equals(i.s("openAlexId")))
+                    .map(i->i.s("institutionId")).distinct().limit(2).toList();
+                String id="OA-"+external;
+                if(verified.size()==1){institutions.add(verified.get(0));continue;}
+                D known=store.find("institutions",id);
+                String label=clean(obj(item).s("name"),150);
+                if(verified.size()>1||label.isBlank()||known!=null&&!external.equals(known.s("openAlexId"))){
+                    warnings.add(d("field","institutions","code","INSTITUTION_REVIEW","value",label,"candidateIds",verified));
+                    continue;
+                }
+                if(known==null)pending.putIfAbsent(id,d("institutionId",id,"name",label,"openAlexId",external));
+                institutions.add(id);
+                continue;
+            }
             D exact=store.find("institutions",ref);
             if(exact!=null){institutions.add(ref);continue;}
-            var matches=store.all("institutions").stream().filter(i->compare(i.s("name")).equals(compare(ref))||
-                i.ids("aliases").stream().anyMatch(a->compare(a).equals(compare(ref)))||
-                i.rows("historicalAliases").stream().anyMatch(a->compare(a.s("name")).equals(compare(ref))&&year>0&&
+            if(directory==null)directory=store.localInstitutions();
+            String label=compare(ref);
+            var matches=directory.stream().filter(i->compare(i.s("name")).equals(label)||
+                i.ids("aliases").stream().anyMatch(a->compare(a).equals(label))||
+                i.rows("historicalAliases").stream().anyMatch(a->compare(a.s("name")).equals(label)&&year>0&&
                     (a.n("fromYear")==0||year>=a.n("fromYear"))&&(a.n("toYear")==0||year<=a.n("toYear")))).toList();
             if(matches.size()==1)institutions.add(matches.get(0).s("institutionId"));
             else if(!ref.isBlank())warnings.add(d("field","institutions","code","INSTITUTION_REVIEW","value",clean(ref,150),
@@ -289,8 +320,8 @@ final class Governance {
         List<D> fields=records.refs("fields","fieldId",raw.get("fields"));
         if(fields.stream().allMatch(f->f.s("fieldId").equals("F-OTHER")))warnings.add(d("field","fields","code","UNCLASSIFIED"));
         D original=raw.o("source");
-        boolean sim=simulated(raw)||source.b("isSimulated");
         return d("type",kind,"title",title,"year",year==0?null:year,"datePrecision",precision,"authors",people,"institutions",new ArrayList<>(institutions),
+            "_pendingInstitutions",List.copyOf(pending.values()),
             "fields",fields.isEmpty()&&store.find("fields","F-OTHER")!=null?List.of("F-OTHER"):fields,"abstractText",clean(raw.s("abstractText"),10000),
             "source",d("name",clean(original.s("name",source.s("name")),100),"recordUrl",https(original.s("recordUrl")),"collectedAt",time()),
             "isSimulated",sim,subtype,typed);
@@ -405,6 +436,15 @@ final class Governance {
             D overrides=before==null?d():before.o("_overrides");
             if(input.s("type").equals("PAPER"))overrides=Records.paperYearPatch(overrides);
             D effective=Records.mergePatch(input,overrides);
+            for(D institution:input.rows("_pendingInstitutions")){
+                String id=institution.s("institutionId");
+                if(effective.ids("institutions").contains(id))store.save("institutions",id,institution);
+            }
+            if(before!=null&&source.s("adapter").equals("openalex")){
+                if(!raw.containsKey("abstractText"))effective.put("abstractText",before.get("abstractText"));
+                if(effective.o("paper").get("citationCount")==null&&before.o("paper").get("citationCount")!=null)
+                    effective.put("paper",effective.o("paper").with("citationCount",before.o("paper").get("citationCount")));
+            }
             saved=records.publishGoverned(effective.with("_analyticsSourceId",sourceId,"_analyticsSourceRule",RULE),
                 before==null?null:existing,actor);
         }catch(ApiError e){if(e.status()>=500)throw e;return issue("VALIDATION",e.getMessage(),List.of());}

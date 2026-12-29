@@ -78,6 +78,50 @@ class GovernanceAndImportTest {
         governance.ensureKeys();
     }
 
+    @Test void liveMetadataPreservesEvidenceAndUsesStableInstitutions() {
+        D author=d("id","https://openalex.org/A101","display_name","Wang Wei");
+        D university=d("id","https://openalex.org/I701","display_name","Same Label");
+        D input=d("id","https://openalex.org/W1234","display_name","Synthetic algorithm study","publication_year",2024,
+            "authorships",List.of(d("author",author,"institutions",List.of(university,university,university.with("id","I702"))),
+                d("author",author.with("orcid","0000-0002-1825-0097"),"is_corresponding",true)),
+            "abstract_inverted_index",d("synthetic",List.of(0,2),"example",List.of(1)));
+        D raw=LiveSources.openAlex(input,true);
+        assertEquals("synthetic example synthetic",raw.s("abstractText"));
+        assertFalse(LiveSources.openAlex(input).containsKey("abstractText"));
+        assertEquals("A101",raw.rows("authors").get(0).s("openAlexId"));
+        assertNull(raw.o("paper").get("citationCount"));
+        assertEquals(0,LiveSources.openAlex(input.with("cited_by_count",0)).o("paper").get("citationCount"));
+        D live=sourceAll.with("adapter","openalex","sourceId","DS-OPENALEX");
+        Governance.Outcome saved=governance.process(raw,live,"raw/1",null,"","","",d());
+        assertEquals("INSERTED",saved.action());
+        var people=saved.record().rows("authors");
+        assertNull(people.get(0).get("scholarId"));
+        assertEquals("S-1",people.get(1).s("scholarId"));
+        assertTrue(people.get(1).b("correspondingAuthor"));
+        assertEquals(List.of("OA-I701","OA-I702"),saved.record().rows("institutions").stream().map(i->i.s("institutionId")).toList());
+        assertEquals(2,store.localInstitutions().size());
+        assertEquals("I701",store.require("institutions","OA-I701").s("openAlexId"));
+        assertEquals("UNCHANGED",governance.process(raw,live,"raw/2",null,"","","",d()).action());
+        store.save("institutions","I002",store.require("institutions","I002").with("openAlexId","I703"));
+        D withLink=raw.with("institutions",List.of(d("openAlexId","I703","name","Alternative label")));
+        var linked=governance.process(withLink,live,"raw/3",null,"","","",d()).record();
+        assertEquals("I002",linked.rows("institutions").get(0).s("institutionId"));
+        assertNull(store.find("institutions","OA-I703"));
+        D file=raw.with("institutions",List.of(d("openAlexId","I704","name","Unconfirmed lab")),"isSimulated",true);
+        var result=governance.process(file,sourceAll,"raw/4",null,"","","",d());
+        assertTrue(result.record().rows("institutions").isEmpty());
+        assertNull(store.find("institutions","OA-I704"));
+    }
+
+    @Test void rejectIncompleteAbstractsAndDoNotGuessTheDiscipline() {
+        for(D invalid:List.of(d("a",List.of(1)),d("a",List.of(-1)),d("a",List.of(0),"b",List.of(0)),
+            d("a",List.of(999999)),d("a","0"),d("a",List.of(0.0)),d("a".repeat(10001),List.of(0))))
+            assertEquals("",LiveSources.abstractText(invalid));
+        D unknown=LiveSources.dblp(d("info",d("title","Unmapped record")));
+        assertEquals(List.of("F-OTHER"),unknown.ids("fields"));
+        assertNull(unknown.o("paper").get("citationCount"));
+    }
+
     @Test
     void normalizeAndCleanAllFourTypesWithWarningsAndEntities() {
         D rawPaper = d(

@@ -16,6 +16,13 @@ try{
     if(snapshots)await page.screenshot({path:join(snapshots,name+'.png'),fullPage:false})
   }
   try{
+    await page.goto(origin+'/#/stats')
+    await page.getByRole('heading',{name:'Paper metadata coverage'}).waitFor()
+    await page.locator('.coverage li').filter({hasText:'Institution linked'}).getByText('16 · 50%').waitFor()
+    await page.getByRole('heading',{name:'Records by type'}).waitFor()
+    await page.goto(origin+'/#/search')
+    await page.getByText('Record type',{exact:true}).first().waitFor()
+    await page.getByText('Patent',{exact:true}).first().waitFor()
     await discover(page,origin,true,capture)
     // Additional synthetic histograms exercise the evidence thresholds independently of the 32-row index.
     const end=new Date().getFullYear()-1

@@ -56,8 +56,10 @@ final class LiveSources {
             if(apiKey.isBlank())throw fail("SOURCE_NOT_APPROVED","OpenAlex update filters require an entitled API key.");
             filters+=",from_updated_date:"+Instant.ofEpochMilli(watermark.n("sourceWatermark")).atZone(ZoneOffset.UTC).toLocalDate().minusDays(7);
         }
+        boolean abstracts=openalex&&Settings.on("ASAP_OPENALEX_ABSTRACTS",false);
         String query=openalex?"?search="+enc(keyword)+"&filter="+enc(filters)+"&per_page="+size+"&cursor="+enc(cursor.isBlank()?"*":cursor)+
             "&select=id,doi,display_name,publication_year,publication_date,updated_date,authorships,primary_location,cited_by_count,topics,concepts,keywords"+
+            (abstracts?",abstract_inverted_index":"")+
             (apiKey.isBlank()?"":"&api_key="+enc(apiKey)):"?q="+enc(keyword)+"&format=json&h="+size+"&c=0&f="+dblpOffset;
         long began=System.currentTimeMillis();
         try{
@@ -79,7 +81,7 @@ final class LiveSources {
                 String next;
                 if(openalex){
                     if(!(root.get("results") instanceof List<?>))throw new Failure("SOURCE_FORMAT","Unexpected OpenAlex response.",observation,0);
-                    rows=root.rows("results").stream().limit(size).map(LiveSources::openAlex).toList();
+                    rows=root.rows("results").stream().limit(size).map(r->openAlex(r,abstracts)).toList();
                     next=root.o("meta").s("next_cursor");
                     if(!next.isBlank()&&next.equals(cursor))throw new Failure("SOURCE_FORMAT","OpenAlex repeated its cursor.",observation,0);
                 }else{
@@ -124,9 +126,48 @@ final class LiveSources {
         }
         return matched.isEmpty()?List.of("F-OTHER"):new ArrayList<>(matched);
     }
-    static D openAlex(D row){
+    // Only a contiguous, unambiguous, bounded position map can yield a public abstract.
+    static String abstractText(D index){
+        if(index.isEmpty()||index.size()>5000)return "";
+        int count=0,length=0;
+        var words=new HashMap<Integer,String>();
+        for(var entry:index.entrySet()){
+            String token=entry.getKey();
+            if(token.isBlank()||!(entry.getValue() instanceof List<?> positions)||positions.isEmpty())return "";
+            for(Object value:positions){
+                if(!(value instanceof Integer i)||i<0||i>=5000||words.put(i,token)!=null)return "";
+                length+=token.length()+(count==0?0:1);
+                if(length>10000)return "";
+                count++;
+            }
+        }
+        StringJoiner text=new StringJoiner(" ");
+        for(int i=0;i<count;i++){
+            if(!words.containsKey(i))return "";
+            text.add(words.get(i));
+        }
+        return text.toString();
+    }
+    static D openAlex(D row){return openAlex(row,false);}
+    static D openAlex(D row,boolean abstracts){
         String key=row.s("id").replaceFirst("^https://openalex\\.org/","");
-        var authors=row.rows("authorships").stream().limit(80).map(a->a.o("author")).map(a->d("name",a.s("display_name"),"orcid",a.get("orcid"))).toList();
+        var authors=new ArrayList<D>();
+        var institutions=new LinkedHashSet<Object>();
+        for(D credit:row.rows("authorships").stream().limit(80).toList()){
+            D a=credit.o("author");
+            D person=d("name",a.s("display_name"),"orcid",a.get("orcid"));
+            if(credit.b("is_corresponding"))person.put("correspondingAuthor",true);
+            String author=a.s("id").replaceFirst("^https://openalex\\.org/","");
+            if(author.matches("A[1-9][0-9]{0,17}"))person.put("openAlexId",author);
+            authors.add(person);
+            for(D i:credit.rows("institutions")){
+                if(institutions.size()>=80)break;
+                String name=clean(i.s("display_name"),150);
+                if(name.isBlank())continue;
+                String id=i.s("id").replaceFirst("^https://openalex\\.org/","");
+                institutions.add(id.matches("I[1-9][0-9]{0,17}")?d("openAlexId",id,"name",name):name);
+            }
+        }
         var labels=new ArrayList<String>();
         for(D t:row.rows("topics")){
             if(!t.s("display_name").isBlank())labels.add(t.s("display_name"));
@@ -137,20 +178,22 @@ final class LiveSources {
         var kws=row.rows("keywords").stream().map(k->k.s("display_name")).filter(s->!s.isBlank()).distinct().limit(20).toList();
         List<String> mapped=mapFields(row.s("display_name"),labels,kws);
         D paper=d("doi",row.get("doi"),"publicationYear",row.n("publication_year"),
-            "publicationDate",row.get("publication_date"),"citationCount",row.n("cited_by_count"),
+            "publicationDate",row.get("publication_date"),"citationCount",row.get("cited_by_count"),
             "journalOrConference",row.o("primary_location").o("source").get("display_name"));
         if(!kws.isEmpty())paper.put("keywords",kws);
-        return d("sourceIdentifier",key,"type","PAPER","title",row.s("display_name"),"year",row.n("publication_year"),"sourceUpdatedAt",row.get("updated_date"),
-            "authors",authors,"institutions",row.rows("authorships").stream().limit(80)
-                .flatMap(a->a.rows("institutions").stream()).map(i->i.s("display_name"))
-                .filter(name->!name.isBlank()).distinct().limit(80).toList(),"fields",mapped,"paper",paper,
+        D work=d("sourceIdentifier",key,"type","PAPER","title",row.s("display_name"),"year",row.n("publication_year"),"sourceUpdatedAt",row.get("updated_date"),
+            "authors",authors,"institutions",List.copyOf(institutions),"fields",mapped,"paper",paper,
             "source",d("name","OpenAlex","recordUrl",key.matches("W\\d+")?"https://openalex.org/"+key:null));
+        if(abstracts){
+            String text=abstractText(row.o("abstract_inverted_index"));
+            if(!text.isEmpty())work.put("abstractText",text);
+        }
+        return work;
     }
     static D dblp(D hit){
         D info=hit.o("info");Object raw=info.o("authors").get("author");
         List<?> authors=raw instanceof List<?> a?a:raw==null?List.of():List.of(raw);
         List<String> mapped=mapFields(info.s("title"),List.of(info.s("venue")),List.of());
-        if(mapped.equals(List.of("F-OTHER")))mapped=List.of("F0812");
         return d("sourceIdentifier",info.s("key"),"type","PAPER","title",info.s("title"),"year",info.s("year"),
             "authors",authors.stream().map(a->a instanceof String s?s:obj(a).s("text")).filter(a->!a.isBlank()).limit(80).toList(),
             "fields",mapped,"paper",d("doi",info.get("doi"),"publicationYear",info.s("year"),"journalOrConference",info.get("venue")),

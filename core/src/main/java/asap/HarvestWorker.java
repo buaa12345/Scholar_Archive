@@ -150,6 +150,7 @@ public final class HarvestWorker {
             D latest=store.require("tasks",taskId);
             if(latest.n("version")!=task.n("version"))return true;
             D source=harvest.source(task.s("sourceId"));governance.ensureKeys();
+            var batchGovernance=new Governance(store,records,store.localInstitutions());
             List<D> versions=new ArrayList<>(batch.rows("recordVersions")),errors=new ArrayList<>(batch.rows("errors"));
             long previousUnclassified=harvest.unclassified(task);
             Map<String,Long> counts=new HashMap<>();
@@ -158,7 +159,7 @@ public final class HarvestWorker {
                 D raw=data.get(row);examined++;
                 if(!inScope(raw,task.o("scope"))){counts.merge("FILTERED",1L,Long::sum);continue;}
                 String id=batchId+":"+row,ref=batch.s("rawObject")+"#"+row;
-                Governance.Outcome result=governance.process(raw,source,ref,null,"","","",d());
+                Governance.Outcome result=batchGovernance.process(raw,source,ref,null,"","","",d());
                 counts.merge(result.action(),1L,Long::sum);
                 if(result.indexed())versions.add(result.record().select("achievementId","version"));
                 if(result.issue()!=null){

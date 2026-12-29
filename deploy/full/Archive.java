@@ -53,6 +53,7 @@ public final class Archive {
         stamp=d("asOf",info.get("snapshot"),"dataVersion","full-"+reader.numDocs()+"-"+info.get("built"),
             "classificationVersion","as published","algorithmVersion","Lucene 9","dataScope","REAL","stale",false);
         global=aggregate(new MatchAllDocsQuery());
+        if(global.legacy!=0&&(global.legacy!=required||info.containsKey("format")))throw new IOException("Mixed catalog formats");
         if(global.all.count!=required||global.undated+global.all.years.values().stream().mapToLong(l->l).sum()!=required)
             throw new IOException("Statistics mismatch");
         System.out.println("Verified records="+global.all.count+" citations="+global.all.citations+" authorships="+global.bylines+" fields="+global.field.map.size()+" institutions="+global.institution.map.size());
@@ -113,9 +114,18 @@ public final class Archive {
         if(!ids.isEmpty())b.add(new TermInSetQuery(field,ids.stream().map(BytesRef::new).toList()),FILTER);
     }
     Query query(D q)throws IOException{
-        if(q.s("dataScope").equals("SIMULATED")||(!q.ids("types").isEmpty()&&!q.ids("types").contains("PAPER"))
+        if(q.s("dataScope").equals("SIMULATED")
                 ||!q.ids("authorIds").isEmpty()||!q.ids("coauthorIds").isEmpty())return new MatchNoDocsQuery();
         var b=new BooleanQuery.Builder();
+        var types=q.ids("types");
+        if(!types.isEmpty()){
+            // Old snapshots have only papers and no kind postings. Skip a redundant
+            // filter whenever all of the current snapshot's types were requested.
+            long selected=0;
+            for(var bucket:global.types)if(types.contains(bucket.id))selected+=bucket.count;
+            if(selected==0)return new MatchNoDocsQuery();
+            if(selected<global.all.count)filter(b,"kind",types);
+        }
         String text=q.s("q").strip();
         if(text.matches("(?i)A-[a-f0-9-]{36}"))b.add(exact("id",text),MUST);
         else if(!text.isBlank()){
@@ -197,7 +207,7 @@ public final class Archive {
         return d("list",items.stream().skip((p-1L)*n).limit(n).toList(),"total",items.size(),"page",p,"pageSize",n);
     }
     D window(Totals t,int lo,int hi){
-        return d("yearFrom",lo,"yearTo",hi,"achievementCount",t.all.count,"paperCount",t.all.count,
+        return d("yearFrom",lo,"yearTo",hi,"achievementCount",t.all.count,"paperCount",t.types[0].count,
             "sources",new TreeSet<>(t.source.map.keySet()),"classificationVersions",List.of("as published"),"ruleVersions",List.of("snapshot"));
     }
     D changes(D q)throws IOException{

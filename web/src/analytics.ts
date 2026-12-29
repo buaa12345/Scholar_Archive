@@ -9,6 +9,7 @@ export interface Rank {
   paperCitationCount:number;byType:{type:string;count:number}[];trend:YearCount[]
 }
 export interface Dashboard extends Snapshot {
+  paperCoverage?:{total:number;citations:number;abstracts:number;affiliations:number;linkedAuthors:number}|null
   authorMentions?:number;sources?:{key:string;count:number}[];achievementCount:number;scholarCount:number;institutionCount:number;paperCitationCount:number;
   fieldAssignments:number;institutionAssignments:number;undatedCount:number;
   byType:{type:string;count:number}[];byYear:YearCount[];fields:Page<Rank>;institutions:Page<Rank>

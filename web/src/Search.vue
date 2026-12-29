@@ -57,7 +57,7 @@ function choose(key:Group,id:string,name:string){
   submit()
 }
 const facetLabel=(key:Group,id:string)=>key==='types'?typeLabel(id):key==='sources'?sourceLabel(id):labels.value[`${key}:${id}`]??id
-const visibleGroups=computed(()=>groups.filter(([key])=>!full||demo&&dataScope.value==='SIMULATED'||!['types','authorIds'].includes(key)))
+const visibleGroups=computed(()=>groups.filter(([key])=>!full||demo&&dataScope.value==='SIMULATED'||key!=='authorIds'))
 const chips=computed(()=>groups.flatMap(([key])=>selected.value[key].map(id=>({key,id,label:facetLabel(key,id)}))))
 function options(key:Group,facet:string){
   const results=new Map<string,Omit<Bucket,'count'>&{count?:number}>((page.value?.facets?.[facet]??[]).map(entry=>[entry.key,entry]))
@@ -168,7 +168,7 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
     <h1>Search academic records</h1>
     <form class="search" role="search" @submit.prevent="submit">
       <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
-      <input v-model="keyword" type="search" aria-label="Search keywords" maxlength="200" :placeholder="full?'Title, author or DOI':'Title, author or keyword'" :title="full?'Search by title, abstract, author, keyword or DOI':undefined" @focus="showSuggestions=true" @input="showSuggestions=true">
+      <input v-model="keyword" type="search" aria-label="Search keywords" maxlength="200" :placeholder="full?'Title, author or identifier':'Title, author or keyword'" :title="full?'Search by title, abstract, contributor, keyword or record number':undefined" @focus="showSuggestions=true" @input="showSuggestions=true">
       <button class="primary">Search <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
     </form>
     <ul v-if="suggestions.length" class="suggestions" aria-label="Search suggestions">
@@ -199,7 +199,7 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
         </form>
         <p v-if="filterError" class="errorbox" role="alert">{{filterError}}</p>
         <template v-if="!full||demo"><label for="search-data-scope">Data scope</label><select id="search-data-scope" v-model="dataScope" @change="submit">
-          <option value="ALL">{{demo?'Full paper archive':'All public records'}}</option><option v-if="!demo" value="REAL">Real metadata</option><option value="SIMULATED">{{demo?"Demo records":"Simulated records"}}</option></select></template>
+          <option value="ALL">{{demo?'Full archive':'All public records'}}</option><option v-if="!demo" value="REAL">Real metadata</option><option value="SIMULATED">{{demo?"Demo records":"Simulated records"}}</option></select></template>
         <fieldset v-for="[key,title] in visibleGroups" :key="key" class="facet-group" :data-facet="key">
           <legend>{{title}}</legend>
           <input v-if="key==='authorIds'" v-model="authorLookup" type="search" aria-label="Find researcher" placeholder="Find a researcher">
@@ -261,6 +261,7 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
               <span v-if="r.institutions?.length">{{referenceNames(r.institutions)}}</span>
               <span>{{sourceLabel(r.source?.name??'Source unavailable')}}</span>
               <span v-if="r.citationCount!=null">{{r.citationCount.toLocaleString('en-US')}} {{r.citationCount===1?'citation':'citations'}}</span>
+              <span v-else-if="r.type==='PAPER'">Citations unavailable</span>
             </p>
           </article>
           <div class="pager"><span>Page {{page.page}} of {{pageLimit}}</span><div class="row">
