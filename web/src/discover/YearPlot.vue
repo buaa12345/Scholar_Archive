@@ -23,11 +23,12 @@ const change=computed(()=>prior.value?new Intl.NumberFormat('en-US',{style:'perc
     <div class="chart-top">
       <div><h2>Papers by publication year</h2><span class="small muted">{{bars[0].year}} – {{bars[bars.length-1].year}} · Highest bar {{fmt(peak)}}</span></div>
       <div class="step-year">
-        <button aria-label="Previous year" :disabled="focus===start" @click="emit('pick',focus-1)">←</button>
-        <select aria-label="Publication year" :value="focus" @change="emit('pick',Number(($event.target as HTMLSelectElement).value))">
+        <button aria-label="Previous year" :disabled="selected===start" @click="emit('pick',selected?selected-1:end)">←</button>
+        <select aria-label="Publication year" :value="selected" @change="emit('pick',Number(($event.target as HTMLSelectElement).value))">
+          <option :value="0">All years</option>
           <option v-for="n in end-start+1" :key="n" :value="end+1-n">{{end+1-n}}</option>
         </select>
-        <button aria-label="Next year" :disabled="focus===end" @click="emit('pick',focus+1)">→</button>
+        <button aria-label="Next year" :disabled="selected===end" @click="emit('pick',selected?selected+1:start)">→</button>
       </div>
     </div>
     <div class="year-bars">
@@ -38,8 +39,11 @@ const change=computed(()=>prior.value?new Intl.NumberFormat('en-US',{style:'perc
       </button>
     </div>
     <div class="axis"><span v-for="b in bars.filter((x,i)=>i===0||i===bars.length-1||bars.length>=10&&i===Math.floor(bars.length/2))" :key="b.year">{{b.year}}</span></div>
-    <input v-if="end>start" type="range" :min="start" :max="end" :value="focus" aria-label="Travel through publication years" @input="emit('pick',Number(($event.target as HTMLInputElement).value))">
-    <div class="axis"><span>{{start}}</span><span>Full time range</span><span>{{end}}</span></div>
+    <template v-if="end>start&&selected">
+      <input type="range" :min="start" :max="end" :value="focus" aria-label="Travel through publication years" @input="emit('pick',Number(($event.target as HTMLInputElement).value))">
+      <div class="axis"><span>{{start}}</span><span>Full time range</span><span>{{end}}</span></div>
+    </template>
+    <p v-if="!selected" class="small muted method">All years included. Choose a bar or a year to narrow the results.</p>
     <div v-if="selected" class="chart-readout" aria-live="polite">
       <strong>{{fmt(count)}}</strong> {{count===1?'paper':'papers'}} in {{selected}}
       <span v-if="change" class="small">{{change}} vs. {{selected-1}}</span>

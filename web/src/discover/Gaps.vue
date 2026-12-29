@@ -57,6 +57,13 @@ async function windows(q:string,year:number,signal:AbortSignal){
   return {before:await count(year-3),now:await count(year),version:undefined}
 }
 const percentage=(v:number|null)=>v===null?'—':v>0&&v<0.0001?'<0.01%':(v*100).toFixed(2)+'%'
+function change(before:number,now:number){
+  const delta=now-before
+  if(!delta)return 'Unchanged paper count'
+  const ratio=Math.abs(delta)/before
+  const rate=ratio<0.001?'<0.1%':new Intl.NumberFormat('en-US',{style:'percent',maximumFractionDigits:1}).format(ratio)
+  return fmt(Math.abs(delta))+(delta>0?' more':' fewer')+(Math.abs(delta)===1?' paper':' papers')+' · '+rate+(delta>0?' growth':' decline')
+}
 const {data,busy,error,retry}=useQuery(
   ()=>validate(base.value,topics.value,last.value)?'':route.fullPath,
   async signal=>{
@@ -74,7 +81,7 @@ const {data,busy,error,retry}=useQuery(
       const status=!pair.now&&!pair.before?'No matches':limited?'Limited evidence':
         lead?'Small, growing share':rising?'Growing share':share===prior?'Stable share':
         (share??0)>(prior??0)?'Higher share, fewer or equal papers':'Declining share'
-      const growth=limited?null:new Intl.NumberFormat('en-US',{style:'percent',signDisplay:'exceptZero',maximumFractionDigits:1}).format(pair.now/pair.before-1)
+      const growth=limited?null:change(pair.before,pair.now)
       return {...pair,share,prior,term,lead,status,growth}
     }
     const rows=[]
@@ -110,7 +117,7 @@ const {data,busy,error,retry}=useQuery(
     <div class="gap-rows">
       <article v-for="item in data.rows" :key="item.term">
         <div><h3>{{item.term}}</h3><span class="signal" :class="{lead:item.lead}">{{item.status}}</span>
-          <span v-if="item.growth" class="small muted">Paper count {{item.growth}}</span></div>
+          <span v-if="item.growth" class="small muted">{{item.growth}}</span></div>
         <div class="share-lines">
           <div v-for="p in [{label:previous,n:item.before,share:item.prior},{label:recent,n:item.now,share:item.share}]" :key="p.label">
             <span>{{p.label}}</span><b>{{fmt(p.n)}} {{p.n===1?'paper':'papers'}}</b>

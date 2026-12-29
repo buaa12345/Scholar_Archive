@@ -33,7 +33,7 @@ const years=computed(()=>history.value?.byYear??[])
 watch(history,h=>{
   const values=h?.byYear??[]
   const from=Number(route.query.year)
-  year.value=values.some(x=>x.year===from)?from:props.paired?0:
+  year.value=values.some(x=>x.year===from)?from:props.paired||from===0?0:
     values.reduce((best,x)=>x.count>=best.count?x:best,{year:0,count:0}).year
 })
 const hidden=computed(()=>history.value?(history.value.sample??history.value.total)-years.value.reduce((s,x)=>s+x.count,0):0)

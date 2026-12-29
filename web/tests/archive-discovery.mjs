@@ -20,7 +20,8 @@ try{
     // Additional synthetic histograms exercise the evidence thresholds independently of the 32-row index.
     const end=new Date().getFullYear()-1
     const series=new Map([['testing',[1000,2000]],['testing growing',[5,12]],
-      ['testing sparse',[1,10]],['testing shrinking',[12,10]],['testing changed',[5,12]]])
+      ['testing sparse',[1,10]],['testing shrinking',[12,10]],['testing changed',[5,12]],
+      ['scale',[250000,250000]],['scale slow',[100000,100002]]])
     await page.route(origin+'/api/v1/discovery/timeline?*',async route=>{
       const term=new URL(route.request().url()).searchParams.get('q')
       const counts=series.get(term)
@@ -34,6 +35,8 @@ try{
     await page.getByText('Declining share',{exact:true}).waitFor()
     assert.equal(await page.locator('.gap-rows article h3').first().textContent(),'growing')
     await page.getByText('0.60%',{exact:true}).waitFor()
+    await page.goto(origin+'/#/discover/gaps?q=scale&topics=slow')
+    await page.getByText('2 more papers · <0.1% growth').waitFor()
     await page.goto(origin+'/#/discover/gaps?q=testing&topics=changed')
     await page.getByRole('alert').filter({hasText:'The index changed'}).waitFor()
     assert.equal(await page.locator('.gap-rows article').count(),0)
