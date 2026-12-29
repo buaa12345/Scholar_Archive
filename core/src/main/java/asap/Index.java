@@ -19,14 +19,14 @@ public interface Index {
     static Index open(Settings s,Store store){return s.css().isBlank()?new Local(store):new Css(s,store);}
     final class Local implements Index{
         final Store store;
-        Local(Store store){this.store=store;}
+        Local(Store store){this(store,Math.min(64L*1024*1024,Runtime.getRuntime().maxMemory()/24));}
         @Override public void upsert(D record){
             store.tx(()->{
                 D old=store.find("searchIndex",record.s("achievementId"));
                 if(old==null||old.n("version")<=record.n("version"))
                     store.save("searchIndex",record.s("achievementId"),Records.summary(record).with("version",record.n("version"),
                         "abstractText",record.s("abstractText"),"isSimulated",Governance.simulated(record)));
-                store.save("meta","index",d("updated",time()));return null;
+                return null;
             });
         }
         @Override public void withdraw(String id,long version){
@@ -49,21 +49,60 @@ public interface Index {
         }
         private Projection projection(String id,D row){return new Projection(id,row.n("version"),row.b("isWithdrawn"));}
         @Override public Map<String,Projection> versions(List<String> ids){
-            return store.tx(()->{
+            return store.readSnapshot(()->{
                 var found=new HashMap<String,Projection>();
-                for(String id:ids){D row=store.find("searchIndex",id);if(row!=null)found.put(id,projection(id,row));}
+                store.findMany("searchIndex",ids).forEach((id,row)->found.put(id,projection(id,row)));
                 return found;
             });
         }
         @Override public List<Projection> after(String cursor,int limit){return store.after("searchIndex",cursor,limit).stream()
             .map(e->projection(e.id(),e.value())).toList();}
+        private record Snapshot(String revision,List<D> rows){}
+        private volatile Snapshot snapshot;
+        private final long cacheBudget;
+        Local(Store store,long budget){this.store=store;this.cacheBudget=budget;}
+
+        // Read the MySQL cursor once. If the snapshot outgrows its budget, continue
+        // the same query without retaining the catalog. No per-row re-serialization.
+        private void visit(String revision,java.util.function.Consumer<D> visitor){
+            if(!(store instanceof Store.Sql sql)){
+                store.all("searchIndex").forEach(visitor);
+                return;
+            }
+            Snapshot current=snapshot;
+            if(current==null||!current.revision.equals(revision)){
+                synchronized(this){
+                    current=snapshot;
+                    if(current==null||!current.revision.equals(revision)){
+                        class Loader implements java.util.function.ObjIntConsumer<D>{
+                            long remaining=cacheBudget;
+                            List<D> rows=new ArrayList<>();
+                            public void accept(D row,int bytes){
+                                if(row.b("isWithdrawn"))return;
+                                if(rows!=null){
+                                    remaining-=Math.max(512,bytes);
+                                    if(remaining<0)rows=null;
+                                    else rows.add(row);
+                                }
+                                visitor.accept(row);
+                            }
+                        }
+                        Loader loader=new Loader();
+                        sql.visit("searchIndex",loader);
+                        snapshot=new Snapshot(revision,loader.rows);
+                        return;
+                    }
+                }
+            }
+            if(current.rows==null)sql.visit("searchIndex",(row,bytes)->visitor.accept(row));
+            else current.rows.forEach(visitor);
+        }
         @Override public D search(D q,Discovery logic){
-            List<D> hits=logic.match(store.all("searchIndex").stream().filter(row->!row.b("isWithdrawn")).toList(),q,true);
-            D updated=store.find("meta","index");
-            D page=Records.page(hits,q);
-            page.put("list",page.rows("list").stream().map(r->r.select("achievementId","type","title","year","authors","institutions","fields","source","updatedAt","citationCount","isSimulated")).toList());
-            return page.with("facets",!Boolean.FALSE.equals(q.get("includeFacets"))?logic.facets(hits):null,
-                "dataUpdatedAt",updated==null?null:updated.s("updated"));
+            return store.readSnapshot(()->{
+                D marker=Optional.ofNullable(store.find("meta","index")).orElseGet(Json::d);
+                String revision=marker.s("revision","legacy:"+marker.s("updated"));
+                return logic.localPage(visitor->visit(revision,visitor),q).with("dataUpdatedAt",marker.get("updated"));
+            });
         }
     }
     final class Css implements Index{
@@ -180,11 +219,9 @@ public interface Index {
             if(!fields.isEmpty())matching.add(d("terms",d("fieldIds",fields)));
             if(matching.isEmpty())return List.of();
             var exclude=List.of(d("term",d("achievementId",origin.s("achievementId"))),d("term",d("isWithdrawn",true)));
-            var body=d("size",100,"_source",false,"query",d("bool",d("should",matching,"minimum_should_match",1,"must_not",exclude)),
+            var body=d("size",100,"_source",false,"track_total_hits",false,"query",d("bool",d("should",matching,"minimum_should_match",1,"must_not",exclude)),
                 "sort",List.of(d("_score","desc"),d("achievementId","asc")));
-            var response=request("POST",indexPath()+"/_search",body);
-            if(response.statusCode()!=200)throw ApiError.unavailable();
-            return Json.read(response.body()).o("hits").rows("hits").stream().map(row->row.s("_id")).toList();
+            return searchResponse(body).o("hits").rows("hits").stream().map(row->row.s("_id")).toList();
         }
         @Override public void withdraw(String id,long version){
             write(id,version,d("achievementId",id,"isWithdrawn",true));
@@ -232,7 +269,18 @@ public interface Index {
             if(response.statusCode()!=200)throw ApiError.unavailable();
             return Json.read(response.body()).o("hits").rows("hits").stream().map(this::projection).toList();
         }
-        @Override public D search(D q,Discovery logic){
+        private D searchResponse(D body){
+            var response=request("POST",indexPath()+"/_search",body);
+            if(response.statusCode()!=200)throw ApiError.unavailable();
+            D envelope=Json.read(response.body());
+            if(envelope.b("timed_out")||envelope.o("_shards").n("failed")>0)throw ApiError.unavailable();
+            return envelope;
+        }
+        List<D> suggestions(String text){
+            return search(d("q",text,"sort","relevance","pageSize",50,"includeFacets",false),null,true).rows("list");
+        }
+        @Override public D search(D q,Discovery logic){return search(q,logic,false);}
+        private D search(D q,Discovery logic,boolean suggest){
             long p=q.n("page")>0?q.n("page"):1,s=q.n("pageSize")>0?q.n("pageSize"):20;
             if(p>10000/s)throw ApiError.field("page","The CSS result window is limited to 10,000 records.");
             List<D> filter=new ArrayList<>(),must=new ArrayList<>();
@@ -253,18 +301,17 @@ public interface Index {
             if(q.s("dataScope").equals("REAL"))omit.add(d("term",d("isSimulated",true)));
             D boolQuery=d("bool",d("filter",filter,"must",must,"must_not",omit));
             D finalQuery=rankingQuery(boolQuery,hasTextQuery,sortKey,java.time.Year.now().getValue());
-            D body=d("from",(p-1)*s,"size",s,"track_total_hits",true,"query",finalQuery,
+            D body=d("from",(p-1)*s,"size",s,"track_total_hits",!suggest,"query",finalQuery,
+                "_source",suggest?List.of("achievementId","title","authors"):Results.SUMMARY,
                 "sort",List.of(d(sort,"desc"),d("achievementId","asc")));
             boolean facets=!Boolean.FALSE.equals(q.get("includeFacets"));
             if(facets)body.put("aggs",d("types",terms("type"),"years",terms("year"),"fields",terms("fieldIds"),"institutions",terms("institutionIds"),
                 "authors",terms("authorIds"),"sources",terms("source.name.keyword")));
-            var r=request("POST",indexPath()+"/_search",body);if(r.statusCode()!=200)throw ApiError.unavailable();
-            D envelope=Json.read(r.body()),h=envelope.o("hits");
+            D envelope=searchResponse(body),h=envelope.o("hits");
             var list=h.rows("hits").stream().map(x->x.o("_source")).map(Results::withoutIndexFields).toList();
-            if(envelope.b("timed_out")||envelope.o("_shards").n("failed")>0)throw ApiError.unavailable();
-            D resultFacets=facets?logic.facets(envelope.o("aggregations")):null;
-            return d("list",list,"total",h.get("total") instanceof Number n?n.longValue():h.o("total").n("value"),"page",p,"pageSize",s,
-                "facets",resultFacets,"dataUpdatedAt",lastUpdatedAt());
+            if(suggest)return d("list",list);
+            D meta=facets?logic.searchMetadata(envelope.o("aggregations")):d("facets",null,"dataUpdatedAt",lastUpdatedAt());
+            return meta.with("list",list,"total",h.get("total") instanceof Number n?n.longValue():h.o("total").n("value"),"page",p,"pageSize",s);
         }
         /**
          * SPEC-SEARCH-004 weighted ranking via ES/CSS function_score:
@@ -284,6 +331,7 @@ public interface Index {
         private D terms(String key){return d("terms",d("field",key,"size",100));}
     }
     final class Results{
-        static D withoutIndexFields(D x){var c=new D(x);for(String key:List.of("authorIds","authorNames","fieldIds","institutionIds","abstractText","paperKeywords","sourceAuthority","completeness"))c.remove(key);return c;}
+        static final List<String> SUMMARY=List.of("achievementId","type","title","year","authors","institutions","fields","source","updatedAt","citationCount","isSimulated");
+        static D withoutIndexFields(D x){return x.select(SUMMARY.toArray(String[]::new));}
     }
 }

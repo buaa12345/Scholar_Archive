@@ -68,7 +68,6 @@ public final class Records {
                 }
                 store.save("meta","seed-catalog",d("at",time()));
                 store.save("meta","seed-source-formats",d("at",time()));
-                store.save("meta","index",d("updated",time()));
             }catch(java.io.IOException e){throw new IllegalStateException("Cannot load course fixtures",e);}
             return null;
         });

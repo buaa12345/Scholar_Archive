@@ -108,8 +108,7 @@ public class AsapApplication {
                 encoder.matches(Json.sha(raw),encoded.substring("bcrypt-sha256$".length())):Auth.PORTABLE.verifies(raw,encoded);}
         };
         Evidence.Mail mail=settings.role()==Settings.Role.ONLINE?smtp(mailProvider.getIfAvailable(),System.getenv("ASAP_MAIL_FROM")):null;
-        ObjectsStore objects=settings.blobMode().equals("obs")&&settings.role()!=Settings.Role.SEARCH?
-            new ObsObjects(settings):new ObjectsStore.Local(settings.data().resolve("objects"));
+        ObjectsStore objects=ObsObjects.open(settings,System.getenv().getOrDefault("ASAP_MATERIALS_OBS","off"));
         return new Api(settings,objects,passwords,mail,settings.jdbc().isBlank()?null:database.getObject());
     }
     static Evidence.Mail smtp(JavaMailSender sender,String from){

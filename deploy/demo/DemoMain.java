@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import com.zaxxer.hikari.HikariDataSource;
+import asap.spring.ObsObjects;
 import static asap.Json.*;
 import static asap.Wire.*;
 
@@ -16,6 +18,7 @@ public final class DemoMain {
     private final Api search;
     private final Api harvest;
     private final Settings settings;
+    private final HikariDataSource database;
     private final DemoMail mail = new DemoMail();
 
     private record Code(String digits, long expires) {}
@@ -40,12 +43,23 @@ public final class DemoMain {
     DemoMain(Path index, int count) throws IOException {
         settings = Settings.env(Settings.Role.ONLINE);
         if (!settings.jdbc().startsWith(DATABASE) || !settings.dbUser().equals("scholar_demo_v1")
-            || settings.seed() || settings.migrate() || settings.liveSources() || settings.cloud()
+            || settings.seed() || settings.migrate() || settings.liveSources() || settings.cloud() || !settings.blobMode().equals("file")
             || !settings.bind().equals("127.0.0.1") || !settings.data().isAbsolute()) {
             throw new IllegalStateException("Invalid isolated deployment settings");
         }
         archive = new Archive(index, count);
-        online = new Api(settings, ObjectsStore.local(settings), Auth.PORTABLE, mail);
+        // One pool across all three roles. Public archive requests never borrow a connection.
+        database = new HikariDataSource();
+        database.setJdbcUrl(settings.jdbc());
+        database.setUsername(settings.dbUser());
+        database.setPassword(settings.dbPassword());
+        database.setMinimumIdle(1);
+        database.setMaximumPoolSize(Integer.parseInt(Settings.get("ASAP_DB_POOL_SIZE","6")));
+        database.setConnectionTimeout(5000);
+        database.setValidationTimeout(2000);
+        database.addDataSourceProperty("cachePrepStmts","true");
+        database.addDataSourceProperty("useLocalSessionState","true");
+        online = new Api(settings, ObsObjects.open(settings,Settings.get("ASAP_MATERIALS_OBS","off")), Auth.PORTABLE, mail, database);
         search = api(Settings.Role.SEARCH);
         harvest = api(Settings.Role.CRAWL_CONTROL);
         installDemoCatalog();
@@ -53,7 +67,7 @@ public final class DemoMain {
 
     private Api api(Settings.Role role) {
         Settings mode = Settings.env(role);
-        return new Api(mode, ObjectsStore.local(mode), Auth.PORTABLE, mail);
+        return new Api(mode, ObjectsStore.local(mode), Auth.PORTABLE, mail, database);
     }
 
     private void installDemoCatalog() throws IOException {
@@ -154,6 +168,7 @@ public final class DemoMain {
             app.harvest.close();
             app.search.close();
             app.online.close();
+            app.database.close();
         }));
     }
 }

@@ -101,6 +101,8 @@ class CssContractTest {
         assertEquals(List.of("Public","S2"),page.o("facets").rows("authors").stream().map(x->x.s("label")).toList());
         D body=requests.remove().body();
         assertTrue(body.b("track_total_hits"));
+        assertTrue(body.ids("_source").contains("authors"));
+        assertFalse(body.ids("_source").contains("abstractText"));
         assertTrue(body.o("query").containsKey("function_score"));
         assertThrows(ApiError.class,()->css.search(d("page",501,"pageSize",20),logic));
         reply(200,d("hits",hits));
@@ -111,5 +113,33 @@ class CssContractTest {
         assertTrue(requests.remove().body().o("query").o("bool").rows("must_not").size()>=2);
         reply(200,d("timed_out",true));
         assertThrows(ApiError.class,css::summary);
+    }
+
+    @Test void suggestionsSkipFacetsCountsAndUnneededFields(){
+        reply(200,d("hits",d("hits",List.of(d("_source",Index.Css.publicDoc(paper))))));
+        assertEquals("A1",css.suggestions("Synthetic").get(0).s("achievementId"));
+        D body=requests.remove().body();
+        assertEquals(List.of("achievementId","title","authors"),body.ids("_source"));
+        assertEquals(false,body.get("track_total_hits"));
+        assertFalse(body.containsKey("aggs"));
+        reply(200,d("timed_out",true));
+        assertThrows(ApiError.class,()->css.suggestions("Synthetic"));
+    }
+
+    @Test void relatedRechecksTheCatalogAndPrivateContributors(){
+        Store store=Store.open(settings);
+        var logic=new Discovery(store,new Records(store,settings),css);
+        D origin=paper.with("authors",List.of(d("name","Author","scholarId","S1")));
+        store.save("achievements","A1",origin);
+        store.save("achievements","A2",origin.with("achievementId","A2"));
+        store.save("achievements","A3",origin.with("achievementId","A3","visibility","PRIVATE"));
+        store.save("scholars","S1",d("visibility","PRIVATE"));
+        var call=new Wire.Call(null,"listRelatedAchievements","test",d("achievementId","A1"),d(),d(),Map.of(),null);
+        reply(200,d("hits",d("hits",List.of(d("_id","A3"),d("_id","A2"),d("_id","missing"),d("_id","A2")))));
+        D page=(D)logic.run(call).value();
+        assertEquals(List.of("A2"),page.rows("items").stream().map(r->r.s("achievementId")).toList());
+        assertFalse(page.rows("explanations").get(0).ids("reasons").contains("SHARED_CONTRIBUTORS"));
+        reply(200,d("_shards",d("failed",1)));
+        assertThrows(ApiError.class,()->logic.run(call));
     }
 }

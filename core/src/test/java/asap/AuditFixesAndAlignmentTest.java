@@ -12,6 +12,27 @@ import static asap.Json.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class AuditFixesAndAlignmentTest {
+    @Test void remotePurgeSurvivesTemporaryFailureAndLocalOnlyRestart(){
+        var remote=new ObjectsStore(){
+            int attempts;
+            public void put(String key,byte[] data,String type){}
+            public byte[] get(String key){throw ApiError.missing();}
+            public void delete(String key){
+                assertEquals("obs/materials/M1",key);
+                if(++attempts==1)throw ApiError.unavailable();
+            }
+        };
+        var mixed=new Evidence(store,records,new ObjectsStore.Materials(objects,remote,false),auth,settings,null);
+        store.save("material","M1",d("materialId","M1","status","AVAILABLE","uploadedAt","2020-01-01 00:00:00",
+            "objectKey","obs/materials/M1"));
+        assertEquals(1,mixed.cleanupExpiredMaterials(Auth.epoch(),180));
+        assertEquals("PURGED",store.require("material","M1").s("status"));
+        assertEquals(0,evidence.cleanupExpiredMaterials(Auth.epoch(),180));
+        assertNotNull(store.find("materialPurge","M1"));
+        assertEquals(0,mixed.cleanupExpiredMaterials(Auth.epoch(),180));
+        assertNull(store.find("materialPurge","M1"));
+        assertEquals(2,remote.attempts);
+    }
     @TempDir
     Path tempDir;
 

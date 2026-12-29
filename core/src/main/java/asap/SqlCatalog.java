@@ -155,6 +155,49 @@ final class SqlCatalog {
             "ORDER BY page_rows.sort_value DESC,page_rows.work_id",params.toArray());
         return result.with("list",works.stream().map(Records::summary).toList());
     }
+    static Map<String,Map<String,D>> searchMetadata(Connection c,Map<String,List<String>> keys)throws SQLException{
+        var filters=new StringJoiner(" OR ");
+        var params=new ArrayList<String>();
+        keys.forEach((bucket,ids)->{
+            if(ids.isEmpty())return;
+            filters.add("(bucket=? AND id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+"))");
+            params.add(bucket);
+            params.addAll(ids);
+        });
+        var rows=new HashMap<String,Map<String,D>>();
+        if(params.isEmpty())return rows;
+        try(var p=c.prepareStatement("SELECT bucket,id,payload FROM asap_document WHERE "+filters)){
+            bind(p,params);
+            try(var r=p.executeQuery()){
+                while(r.next())rows.computeIfAbsent(r.getString(1),k->new HashMap<>()).put(r.getString(2),Json.read(r.getBytes(3)));
+            }
+        }
+        return rows;
+    }
+
+    // Search the normalized V4 projection (including English aliases). Only fetch the page's JSON.
+    static D institutions(Connection c,D q)throws SQLException{
+        String filter=" FROM asap_reference WHERE category='institutions'";
+        String term=lower(q.s("q"));
+        var params=new ArrayList<Object>();
+        if(!term.isBlank()){
+            filter+=" AND LOCATE(?,BINARY search_text)>0";
+            params.add(term);
+        }
+        long total;
+        try(var count=c.prepareStatement("SELECT COUNT(*)"+filter)){
+            bind(count,params);
+            try(var rows=count.executeQuery()){rows.next();total=rows.getLong(1);}
+        }
+        long page=Math.max(1,q.n("page")),size=q.containsKey("pageSize")?q.n("pageSize"):20;
+        D result=d("page",page,"pageSize",size,"total",total,"list",List.of());
+        if(total==0||page-1>(total-1)/size)return result;
+        params.add(size);params.add((page-1)*size);
+        return result.with("list",docs(c,"SELECT d.payload FROM (SELECT ref_id"+filter+
+            " ORDER BY ref_id LIMIT ? OFFSET ?) refs JOIN asap_document d ON d.bucket='institutions'"+
+            " AND d.id=refs.ref_id ORDER BY refs.ref_id",params.toArray()));
+    }
+
     private static String refMatch(String kind){
         return "EXISTS (SELECT 1 FROM asap_scholar_"+kind+" l JOIN asap_reference r ON r.category='"+kind+
             "s' AND r.ref_id=l."+kind+"_id WHERE l.scholar_id=s.scholar_id AND LOCATE(?,BINARY r.search_text)>0)";

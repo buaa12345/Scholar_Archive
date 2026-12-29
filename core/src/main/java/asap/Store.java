@@ -80,6 +80,7 @@ public interface Store {
         return Set.of("achievements","scholars","fields","institutions").contains(bucket);
     }
     private static D analyticsRevision(){return d("revision",UUID.randomUUID().toString());}
+    private static D indexRevision(){return analyticsRevision().with("updated",time());}
     static Store open(Settings s){return s.jdbc().isBlank()?new Filesystem(s.data().resolve("store")):new Sql(s);}
 
     final class Filesystem implements Store {
@@ -124,11 +125,15 @@ public interface Store {
             .map(e->new Entry(e.getKey(),new D(obj(e.getValue())))).toList());}
         @Override public void save(String b,String i,D doc){tx(()->{
             bucket(b).put(i,new D(doc));
+            if(b.equals("searchIndex"))bucket("meta").put("index",indexRevision());
             if(affectsAnalytics(b))bucket("meta").put("analytics",analyticsRevision());
             return null;
         });}
         @Override public void delete(String b,String i){tx(()->{
-            if(bucket(b).remove(i)!=null&&affectsAnalytics(b))bucket("meta").put("analytics",analyticsRevision());
+            if(bucket(b).remove(i)!=null){
+                if(affectsAnalytics(b))bucket("meta").put("analytics",analyticsRevision());
+                if(b.equals("searchIndex"))bucket("meta").put("index",indexRevision());
+            }
             return null;
         });}
     }
@@ -145,6 +150,7 @@ public interface Store {
             return current;
         }
         private final ThreadLocal<Boolean> analyticsChanged=new ThreadLocal<>();
+        private final ThreadLocal<Boolean> indexChanged=new ThreadLocal<>();
         public Sql(Settings settings){this(settings,true);}
         private final javax.sql.DataSource source;
         Sql(Settings settings,boolean backfill){this(settings,backfill,null);}
@@ -179,7 +185,7 @@ public interface Store {
                     }
                     T result=action.get();c.commit();return result;
                 }catch(RuntimeException|SQLException e){c.rollback();throw e;}
-                finally{active.remove();analyticsChanged.remove();taxonomyVersion.remove();}
+                finally{active.remove();analyticsChanged.remove();indexChanged.remove();taxonomyVersion.remove();}
             }catch(SQLException e){throw ApiError.unavailable();}
         }
         @Override public <T>T readSnapshot(Supplier<T> action){
@@ -193,7 +199,11 @@ public interface Store {
                 finally{active.remove();taxonomyVersion.remove();c.rollback();}
             }catch(SQLException e){throw ApiError.unavailable();}
         }
-        private void markAnalytics(String bucket){
+        private void markChanged(String bucket){
+            if(bucket.equals("searchIndex")&&indexChanged.get()==null){
+                indexChanged.set(true);
+                save("meta","index",indexRevision());
+            }
             if(bucket.equals("fields"))taxonomyVersion.remove();
             if(affectsAnalytics(bucket)&&analyticsChanged.get()==null){
                 analyticsChanged.set(true);
@@ -207,17 +217,29 @@ public interface Store {
             p.setString(1,b);p.setString(2,id);try(var r=p.executeQuery()){return r.next()?Json.read(r.getBytes(1)):null;}
         }});}
         @Override public List<D> all(String b){return project(b,Function.identity());}
-        @Override public List<D> project(String b,Function<D,D> projection){return query(c->{try(var p=c.prepareStatement("SELECT payload FROM asap_document WHERE bucket=? ORDER BY id")){
-            p.setFetchSize(Integer.MIN_VALUE);
-            p.setString(1,b);var out=new ArrayList<D>();
-            try(var r=p.executeQuery()){
-                while(r.next()){
-                    D row=projection.apply(Json.read(r.getBytes(1)));
-                    if(row!=null)out.add(row);
+        void visit(String bucket,java.util.function.ObjIntConsumer<D> visitor){
+            query(c->{
+                try(var p=c.prepareStatement("SELECT payload FROM asap_document WHERE bucket=? ORDER BY id")){
+                    p.setFetchSize(Integer.MIN_VALUE);
+                    p.setString(1,bucket);
+                    try(var r=p.executeQuery()){
+                        while(r.next()){
+                            byte[] data=r.getBytes(1);
+                            visitor.accept(Json.read(data),data.length);
+                        }
+                    }
                 }
-            }
+                return null;
+            });
+        }
+        @Override public List<D> project(String b,Function<D,D> projection){
+            var out=new ArrayList<D>();
+            visit(b,(doc,length)->{
+                D row=projection.apply(doc);
+                if(row!=null)out.add(row);
+            });
             return out;
-        }});}
+        }
         @Override public Map<String,D> findMany(String bucket,Collection<String> ids){
             if(ids.isEmpty())return Map.of();
             return query(c->{
@@ -268,10 +290,10 @@ public interface Store {
         }});}
         @Override public void save(String b,String i,D doc){tx(()->query(c->{try(var p=c.prepareStatement(
                 "INSERT INTO asap_document(bucket,id,payload) VALUES (?,?,?) ON DUPLICATE KEY UPDATE payload=VALUES(payload)")){
-            p.setString(1,b);p.setString(2,i);p.setString(3,Json.stringify(doc));p.executeUpdate();SqlCatalog.save(c,b,i,doc);markAnalytics(b);return null;
+            p.setString(1,b);p.setString(2,i);p.setString(3,Json.stringify(doc));p.executeUpdate();SqlCatalog.save(c,b,i,doc);markChanged(b);return null;
         }}));}
         @Override public void delete(String b,String i){tx(()->query(c->{try(var p=c.prepareStatement("DELETE FROM asap_document WHERE bucket=? AND id=?")){
-            p.setString(1,b);p.setString(2,i);if(p.executeUpdate()>0){SqlCatalog.delete(c,b,i);markAnalytics(b);}return null;
+            p.setString(1,b);p.setString(2,i);if(p.executeUpdate()>0){SqlCatalog.delete(c,b,i);markChanged(b);}return null;
         }}));}
     }
 }

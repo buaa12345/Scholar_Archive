@@ -11,7 +11,7 @@ const route=useRoute()
 const record=ref<RecordItem|null>(null),related=ref<RecordItem[]>([])
 const explanations=ref<Record<string,string[]>>({})
 const recommendationLabels:Record<string,string>={CONTENT_SIMILARITY:'Similar content',SHARED_CONTRIBUTORS:'Shared contributors',SHARED_FIELDS:'Shared fields'}
-const error=ref(''),relatedError=ref(''),busy=ref(false),showCitation=ref(false),copied=ref(false)
+const error=ref(''),relatedError=ref(''),busy=ref(false),loadingRelated=ref(false),showCitation=ref(false),copied=ref(false)
 const preview=import.meta.env.VITE_READ_ONLY==='1'
 const back=computed(()=>typeof route.query.from==='string'&&/^\/(search|scholar\/[^/?#]+)(\?|$)/.test(route.query.from)?route.query.from:'/search')
 const details=computed(()=>{
@@ -27,14 +27,14 @@ watch(()=>route.params.id,async(id,_old,onCleanup)=>{
   try{
     const detail=await api<RecordItem>(path,options)
     if(ctl.signal.aborted)return
-    record.value=detail;busy.value=false
+    record.value=detail;busy.value=false;loadingRelated.value=true
     const neighbors=await api<{items:RecordItem[];explanations?:{achievementId:string;reasons:string[]}[]}>(path+'/related',options)
     if(!ctl.signal.aborted){
       related.value=neighbors.items
       explanations.value=Object.fromEntries((neighbors.explanations??[]).map(item=>[item.achievementId,item.reasons.map(reason=>recommendationLabels[reason]??reason)]))
     }
   }catch(e){if(!ctl.signal.aborted){if(record.value)relatedError.value=message(e);else error.value=message(e)}}
-  finally{if(!ctl.signal.aborted)busy.value=false}
+  finally{if(!ctl.signal.aborted){busy.value=false;loadingRelated.value=false}}
 },{immediate:true})
 
 async function copy(){
@@ -76,7 +76,8 @@ async function copy(){
             <dt>Last updated</dt><dd>{{record.updatedAt??'—'}}</dd>
             <template v-if="record.source?.collectedAt"><dt>Collected</dt><dd>{{record.source.collectedAt}}</dd></template>
           </dl><a v-if="externalLink(record.source?.recordUrl)" :href="externalLink(record.source?.recordUrl)??undefined" target="_blank" rel="noopener noreferrer">View source record ↗</a></section>
-          <section class="card"><h2>Related records</h2><p v-if="relatedError" class="small muted">Related records are temporarily unavailable.</p>
+          <section class="card"><h2>Related records</h2><p v-if="loadingRelated" class="small muted" role="status">Finding related records…</p>
+            <p v-else-if="relatedError" class="small muted">Related records are temporarily unavailable.</p>
             <p v-else-if="!related.length" class="small muted">No related records available.</p>
             <ul v-else class="rowlist"><li v-for="item in related" :key="item.achievementId">
               <RouterLink :to="{name:'record',params:{id:item.achievementId},query:{from:back}}">{{item.title}}</RouterLink>

@@ -22,8 +22,10 @@ final class Totals extends SimpleCollector {
             "paperCitationCount",citations,"byType",byType(),"trend",trend());}
     }
     static final class Group {
+        static final Comparator<Bucket> ORDER=Comparator.<Bucket>comparingLong(b->-b.count).thenComparing(b->b.id);
         final String key;
         final Map<String,Bucket> map=new HashMap<>();
+        private volatile List<Bucket> ordered;
         long assignments;
         SortedSetDocValues values;
         Bucket[] lookup;
@@ -32,7 +34,7 @@ final class Totals extends SimpleCollector {
             values=DocValues.getSortedSet(reader,key);
             lookup=new Bucket[Math.toIntExact(values.getValueCount())];
         }
-        void add(int doc,int year,long c)throws IOException{
+        void add(int doc,int year,long c,boolean countsOnly)throws IOException{
             if(!values.advanceExact(doc))return;
             for(int i=0,n=values.docValueCount();i<n;i++){
                 int ord=(int)values.nextOrd();
@@ -42,13 +44,47 @@ final class Totals extends SimpleCollector {
                     int sep=text.indexOf('\t');
                     b=lookup[ord]=map.computeIfAbsent(text.substring(0,sep),id->new Bucket(id,text.substring(sep+1)));
                 }
-                b.add(year,c);assignments++;
+                if(countsOnly)b.count++;
+                else {b.add(year,c);assignments++;}
             }
         }
-        List<Bucket> sorted(){return map.values().stream().sorted(Comparator.<Bucket>comparingLong(x->-x.count).thenComparing(x->x.id)).toList();}
-        List<D> facets(){return sorted().stream().limit(100).map(b->d("key",b.id,"label",b.name,"count",b.count)).toList();}
+        // Groups are immutable after collection. Reuse the order across directory and ranking pages.
+        synchronized List<Bucket> sorted(){
+            if(ordered==null)ordered=map.values().stream().sorted(ORDER).toList();
+            return ordered;
+        }
+        List<D> facets(){
+            List<Bucket> best=ordered;
+            if(best==null&&map.size()>100){
+                var heap=new PriorityQueue<Bucket>(100,ORDER.reversed());
+                for(Bucket b:map.values()){
+                    if(heap.size()<100)heap.add(b);
+                    else if(ORDER.compare(b,heap.peek())<0){heap.remove();heap.add(b);}
+                }
+                best=heap.stream().sorted(ORDER).toList();
+            }
+            return (best==null?sorted():best).stream().limit(100).map(b->d("key",b.id,"label",b.name,"count",b.count)).toList();
+        }
+        D directory(D q){
+            int page=positive(q,"page",1),size=positive(q,"pageSize",20);
+            long offset=(page-1L)*size;
+            var list=new ArrayList<D>();
+            var rows=sorted();
+            String text=lower(q.s("q"));
+            int total=0;
+            if(text.isEmpty()){
+                total=rows.size();
+                for(int i=(int)Math.min(total,offset);i<total&&list.size()<size;i++)list.add(reference(rows.get(i)));
+            }else for(var b:rows){
+                if(!lower(b.name).contains(text))continue;
+                if(total>=offset&&list.size()<size)list.add(reference(b));
+                total++;
+            }
+            return d("list",list,"total",total,"page",page,"pageSize",size);
+        }
+        private D reference(Bucket b){return d(key+"Id",b.id,"name",b.name);}
         D ranking(String name,int page,int size){
-            List<Bucket> rows=sorted().stream().filter(b->includes(b.name,name)).toList();
+            List<Bucket> rows=name.isBlank()?sorted():sorted().stream().filter(b->includes(b.name,name)).toList();
             var result=new ArrayList<D>();
             int start=(int)Math.min(rows.size(),(page-1L)*size);
             for(int i=start;i<Math.min(rows.size(),start+size);i++)result.add(rows.get(i).item(key,i+1));
@@ -58,20 +94,31 @@ final class Totals extends SimpleCollector {
     }
     final Group field=new Group("field"),institution=new Group("institution"),source=new Group("source");
     final Bucket all=new Bucket("all","Papers");
+    private final boolean countsOnly;
+    Totals(){this(false);}
+    Totals(boolean countsOnly){this.countsOnly=countsOnly;}
     long bylines,undated;
     NumericDocValues years,refs,names;
     public ScoreMode scoreMode(){return ScoreMode.COMPLETE_NO_SCORES;}
     protected void doSetNextReader(LeafReaderContext ctx)throws IOException{
         var r=ctx.reader();
-        years=DocValues.getNumeric(r,"year");refs=DocValues.getNumeric(r,"citations");names=DocValues.getNumeric(r,"bylines");
+        if(!countsOnly){
+            years=DocValues.getNumeric(r,"year");refs=DocValues.getNumeric(r,"citations");names=DocValues.getNumeric(r,"bylines");
+        }
         field.open(r);institution.open(r);source.open(r);
     }
     public void collect(int doc)throws IOException{
-        int y=years.advanceExact(doc)?(int)years.longValue():0;
-        long c=refs.advanceExact(doc)?refs.longValue():0;
-        if(names.advanceExact(doc))bylines+=names.longValue();
-        if(y==0)undated++;
-        all.add(y,c);field.add(doc,y,c);institution.add(doc,y,c);source.add(doc,y,c);
+        int y=0;
+        long c=0;
+        if(countsOnly)all.count++;
+        else{
+            if(years.advanceExact(doc))y=(int)years.longValue();
+            if(refs.advanceExact(doc))c=refs.longValue();
+            if(names.advanceExact(doc))bylines+=names.longValue();
+            if(y==0)undated++;
+            all.add(y,c);
+        }
+        field.add(doc,y,c,countsOnly);institution.add(doc,y,c,countsOnly);source.add(doc,y,c,countsOnly);
     }
     void release(){field.finish();institution.finish();source.finish();years=refs=names=null;}
     D facets(){return d("types",List.of(d("key","PAPER","label","Paper","count",all.count)),

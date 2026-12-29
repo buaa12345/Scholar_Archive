@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Offline data only. Build the two staging packages without starting any deployment units.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+stage=$(mktemp -d)
+trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf -- "$stage"' EXIT
+bash deploy/full/build.sh "$stage/full"
+bash deploy/demo/build.sh "$stage/full" "$stage/demo"
+cp="$stage/full/classes:$stage/full/lib/*"
+javac --release 17 -cp "$cp" -d "$stage/full/classes" deploy/full/test/SearchCheck.java
+java -Xmx512m -cp "$cp" asap.SearchCheck "$stage/synthetic" build
+fixture=$(cd "$stage" && java -cp "$cp" asap.Fixture)
+export ASAP_PORT=25441 ASAP_BIND=127.0.0.1 ASAP_SITE_DIR="$stage/full/web/dist"
+java -cp "$cp" asap.Archive "$stage/$fixture" 32 &
+pid=$!
+for attempt in {1..40}; do
+  kill -0 "$pid"
+  if curl -fsS --max-time 2 http://127.0.0.1:25441/healthz >/dev/null 2>&1; then
+    curl -fsS http://127.0.0.1:25441/assets/archive.svg >/dev/null
+    curl -fsS http://127.0.0.1:25441/assets/library.svg >/dev/null
+    python3 deploy/full/offline.py
+    exit 0
+  fi
+  sleep 0.5
+done
+echo 'Local archive failed to start' >&2
+exit 1

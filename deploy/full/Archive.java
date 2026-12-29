@@ -28,6 +28,11 @@ public final class Archive {
     final D stamp;
     final Totals global;
     final Semaphore capacity=new Semaphore(3);
+    // The reader never changes in-place. Retain only the public top buckets for broad searches.
+    record Facets(long count,D groups){}
+    final Map<Query,FutureTask<Facets>> facets=Collections.synchronizedMap(new LinkedHashMap<>(32,.75f,true){
+        protected boolean removeEldestEntry(Map.Entry<Query,FutureTask<Facets>> entry){return size()>32;}
+    });
     final Map<Query,Totals> cache=Collections.synchronizedMap(new LinkedHashMap<>(32,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<Query,Totals> entry){return size()>24;}
     });
@@ -52,6 +57,24 @@ public final class Archive {
         var t=new Totals();searcher.search(query,t);t.release();
         if(t.institution.map.size()+t.field.map.size()<1500)cache.put(query,t);
         return t;
+    }
+    @SuppressWarnings("deprecation")
+    private Facets collectFacets(Query query)throws IOException{
+        Totals t=query instanceof MatchAllDocsQuery?global:cache.get(query);
+        if(t==null){
+            t=new Totals(true);
+            searcher.search(query,t);
+            t.release();
+        }
+        return new Facets(t.all.count,t.facets());
+    }
+    private Facets searchFacets(Query query,boolean requested)throws IOException{
+        var task=requested?facets.computeIfAbsent(query,k->new FutureTask<>(()->collectFacets(k))):facets.get(query);
+        if(!requested&&(task==null||!task.isDone()))return null;
+        task.run(); // One collector per concurrent identical query, outside the LRU lock.
+        try{return task.get();}
+        catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException(e);}
+        catch(ExecutionException e){facets.remove(query,task);throw new IOException(e.getCause());}
     }
     List<String> tokens(String text)throws IOException{
         var parts=new LinkedHashSet<String>();
@@ -95,31 +118,35 @@ public final class Archive {
         var built=b.build();
         return built.clauses().isEmpty()?new MatchAllDocsQuery():built;
     }
-    D get(int doc)throws IOException{
-        String value=reader.storedFields().document(doc).get("record");
+    D get(StoredFields fields,int doc)throws IOException{
+        String value=fields.document(doc).get("record");
         return read(value.getBytes(StandardCharsets.UTF_8));
     }
     D find(String id)throws IOException{
         var hits=searcher.search(exact("id",id),1);
         if(hits.scoreDocs.length==0)throw ApiError.missing();
-        return get(hits.scoreDocs[0].doc);
+        return get(reader.storedFields(),hits.scoreDocs[0].doc);
     }
     D search(D q)throws IOException{
         int page=positive(q,"page",1),size=positive(q,"pageSize",20);
         if((long)page*size>10000)throw ApiError.of(40001,"Narrow the results before paging beyond 10,000.");
         var filter=query(q);
         Sort sort=switch(q.s("sort")){
-            case "year_desc"->new Sort(new SortField("year",SortField.Type.LONG,true));
+            case "year_desc"->new Sort(new SortField("year",SortField.Type.INT,true));
             case "updated_desc"->new Sort(new SortField("updated",SortField.Type.STRING,true));
             case "citations_desc"->new Sort(new SortField("citations",SortField.Type.LONG,true));
             default->null;
         };
         var hits=sort==null?searcher.search(filter,page*size):searcher.search(filter,page*size,sort);
         var items=new ArrayList<D>();
-        for(int i=(page-1)*size;i<hits.scoreDocs.length;i++)items.add(Records.summary(get(hits.scoreDocs[i].doc)));
-        var totals=q.b("includeFacets")?aggregate(filter):null;
-        return d("list",items,"page",page,"pageSize",size,"total",totals==null?searcher.count(filter):totals.all.count,
-            "dataUpdatedAt",stamp.s("asOf"),"facets",totals==null?null:totals.facets());
+        var fields=reader.storedFields();
+        for(int i=(page-1)*size;i<hits.scoreDocs.length;i++)items.add(Records.summary(get(fields,hits.scoreDocs[i].doc)));
+        boolean include=q.b("includeFacets");
+        var result=searchFacets(filter,include);
+        long count=result!=null?result.count():hits.totalHits.relation==TotalHits.Relation.EQUAL_TO?
+            hits.totalHits.value:searcher.count(filter);
+        return d("list",items,"page",page,"pageSize",size,"total",count,
+            "dataUpdatedAt",stamp.s("asOf"),"facets",include?result.groups():null);
     }
     D related(D origin,int limit)throws IOException{
         var b=new BooleanQuery.Builder();
@@ -127,7 +154,8 @@ public final class Archive {
             b.add(exact("title",word),SHOULD);
         b.add(exact("id",origin.s("achievementId")),MUST_NOT);
         var records=new ArrayList<D>();
-        for(var hit:searcher.search(b.build(),50).scoreDocs)records.add(get(hit.doc));
+        var fields=reader.storedFields();
+        for(var hit:searcher.search(b.build(),50).scoreDocs)records.add(get(fields,hit.doc));
         return Recommendations.related(origin,records,Set.of(),limit);
     }
     D suggest(D q)throws IOException{
@@ -139,8 +167,9 @@ public final class Archive {
         if(last.length()<2&&terms.isEmpty())return d("suggestions",List.of());
         b.add(new PrefixQuery(new Term("title",last),new MultiTermQuery.TopTermsScoringBooleanQueryRewrite(32)),MUST);
         var results=new ArrayList<D>();
+        var fields=reader.storedFields();
         for(var hit:searcher.search(b.build(),positive(q,"limit",6)).scoreDocs){
-            D r=get(hit.doc);String title=r.s("title");
+            D r=get(fields,hit.doc);String title=r.s("title");
             if(title.length()<=200&&tokens(title).size()<=64)results.add(d("text",title,"resourceId",r.s("achievementId"),"kind","TITLE"));
         }
         return d("suggestions",results);
@@ -181,7 +210,7 @@ public final class Archive {
             case "listRelatedAchievements"->related(find(p.s("achievementId")),positive(q,"limit",5));
             case "suggestSearch"->suggest(q);
             case "listFields"->d("list",global.field.sorted().stream().map(v->d("fieldId",v.id,"name",v.name,"children",List.of())).toList());
-            case "listInstitutions"->page(global.institution.sorted().stream().filter(v->includes(v.name,q.s("q"))).map(v->d("institutionId",v.id,"name",v.name)).toList(),q);
+            case "listInstitutions"->global.institution.directory(q);
             case "getStatsDashboard","getStatsOverview"->new D(aggregate(query(q)).dashboard(q)).with("asOf",stamp.s("asOf"),
                 "dataVersion",stamp.s("dataVersion"),"dataScope","REAL","stale",false,"classificationVersion","as published","algorithmVersion","Lucene 9");
             case "getFieldStats","getInstitutionStats"->{
