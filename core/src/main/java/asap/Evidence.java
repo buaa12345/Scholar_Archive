@@ -146,6 +146,7 @@ public final class Evidence {
     public int cleanupExpiredMaterials(long nowEpoch,long retentionDays){
         long cutoffMs=(nowEpoch-Math.max(1,retentionDays)*86400L)*1000L;
         int purged=0;
+        for(D pending:store.all("materialPurge"))deleteMaterial(pending.s("materialId"),pending.s("objectKey"));
         for(D m:store.all("material")){
             if(m.s("status").equals("PURGED"))continue;
             String mid=m.s("materialId");
@@ -165,17 +166,28 @@ public final class Evidence {
                 }
                 if(closedMs<=0||closedMs>cutoffMs)return null;
                 String key=current.s("objectKey");
+                if(!key.isBlank())store.save("materialPurge",mid,d("materialId",mid,"objectKey",key));
                 store.save("material",mid,current.with("status","PURGED","objectKey",null,"purgedAt",time(nowEpoch*1000)));
                 for(D tok:store.all("materialAccess"))if(tok.s("materialId").equals(mid))store.delete("materialAccess",tok.s("tokenHash",""));
                 auth.auditSystem("MATERIAL_RETENTION_PURGE","CLAIM_MATERIAL",mid,"SUCCESS");
                 return key;
             });
             if(keyToDelete!=null){
-                if(!keyToDelete.isBlank())objects.delete(keyToDelete);
+                if(!keyToDelete.isBlank())deleteMaterial(mid,keyToDelete);
                 purged++;
             }
         }
         return purged;
+    }
+    // Revoke access in the transaction above. Retry idempotent object deletion after outages.
+    private void deleteMaterial(String id,String key){
+        if(key.startsWith("obs/materials/")&&objects instanceof ObjectsStore.Local)return;
+        try{objects.delete(key);}
+        catch(ApiError e){
+            System.err.println("Material deletion deferred until the next maintenance cycle.");
+            return;
+        }
+        store.delete("materialPurge",id);
     }
     Wire.Result run(Wire.Call c){
         return switch(c.op){
@@ -185,7 +197,7 @@ public final class Evidence {
                 target(sid,c.account());
                 if(!type.matches("[A-Z_]{2,40}"))throw ApiError.field("materialType","Invalid material type.");
                 var part=c.part("file");safeFile(part);
-                String mid=id("M"),where="materials/"+mid;
+                String mid=id("M"),where=objects.materialKey(mid);
                 objects.put(where,part.body(),part.media());
                 D record=d("materialId",mid,"fileName",clean(part.fileName(),200),"size",part.body().length,"mediaType",part.media(),
                     "status","AVAILABLE","materialType",type,"uploadedAt",time(),"objectKey",where,"accountId",c.account(),"scholarId",sid);
