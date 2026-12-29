@@ -12,6 +12,11 @@ def search(n,**params):
     assert '_private' not in str(res) and 'hidden' not in str(res)
     return res
 assert search(32,sort="citations_desc")["list"][0]["citationCount"]==32
+assert search(32,sort="year_desc")["list"][0]["year"]==2025
+assert search(16,q="neural",includeFacets="true")["facets"]["institutions"]==[{"key":"IX","label":"College","count":16}]
+assert search(16,q="neural",includeFacets="false")["facets"] is None
+assert search(16,sources=["A"],includeFacets="true")["facets"]["fields"][0]["count"]==16
+assert get("stats/dashboard",sources=["A"])["paperCitationCount"]==272
 assert len(search(16,q="neural networks",page=2,pageSize=10)["list"])==6
 search(16,q="视觉检索")
 search(32,authorName="person")

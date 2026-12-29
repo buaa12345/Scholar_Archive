@@ -1,7 +1,9 @@
 package asap;
 
 import java.util.*;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import static asap.Json.*;
 import static asap.Wire.Result.*;
 
@@ -34,44 +36,53 @@ public final class Discovery {
         return filtered(rows,q,expanded(q.ids("fieldIds")),search);
     }
     static List<D> filtered(List<D> rows,D q,Set<String> fields,boolean search){
+        return matching(rows.stream(),q,fields).sorted(order(q,search)).toList();
+    }
+    private static Comparator<D> order(D q,boolean search){
         String words=lower(q.s("q"));
         Comparator<D> order=switch(q.s("sort",search?"updated_desc":"year_desc")){
             case "year_desc"->Comparator.<D>comparingLong(Records::year).reversed();
             case "citations_desc"->Comparator.<D>comparingLong(a->a.containsKey("citationCount")?a.n("citationCount"):a.o("paper").n("citationCount")).reversed();
-            case "relevance"->Comparator.<D>comparingInt(a->includes(a.s("title"),words)?1:0).reversed();
+            case "relevance"->Comparator.<D>comparingInt(a->!words.isEmpty()&&lower(a.s("title")).contains(words)?1:0).reversed();
             default->Comparator.<D,String>comparing(a->a.s("updatedAt")).reversed();
         };
-        return matching(rows.stream(),q,fields).sorted(order.thenComparing(x->x.s("achievementId"))).toList();
+        return order.thenComparing(x->x.s("achievementId"));
     }
     static java.util.stream.Stream<D> matching(java.util.stream.Stream<D> rows,D q,Set<String> fields){
+        return rows.filter(predicate(q,fields));
+    }
+    private static Predicate<D> predicate(D q,Set<String> fields){
         List<String> types=q.ids("types"), inst=q.ids("institutionIds"), authors=q.ids("authorIds").stream().map(Records::scholarId).toList(), sources=q.ids("sources"),
             coauthors=q.ids("coauthorIds").stream().map(Records::scholarId).toList();
         String fieldBucket=q.s("fieldBucket");
         String words=lower(q.s("q"));
+        String[] tokens=words.split("\\s+");
         long y0=q.n("yearFrom"),y1=q.n("yearTo");
-        return rows.filter(x->types.isEmpty()||types.contains(x.s("type"))).filter(x->y0==0||Records.year(x)>=y0)
-            .filter(x->y1==0||(Records.year(x)>0&&Records.year(x)<=y1))
-            .filter(x->switch(q.s("dataScope")){case "REAL"->!Governance.simulated(x);case "SIMULATED"->Governance.simulated(x);default->true;})
-            .filter(x->sources.isEmpty()||sources.contains(x.o("source").s("name")))
-            .filter(x->(fields.isEmpty()||x.rows("fields").stream().anyMatch(f->fields.contains(f.s("fieldId"))))&&
-                (fieldBucket.isBlank()||any(List.of(fieldBucket),x.rows("fields"),"fieldId"))&&
-                any(inst,x.rows("institutions"),"institutionId")&&any(authors,x.rows("authors"),"scholarId")&&
-                coauthors.stream().allMatch(id->Records.hasAuthor(x,id)))
-            .filter(x->q.s("authorName").isBlank()||x.rows("authors").stream().anyMatch(a->includes(a.s("name"),q.s("authorName"))))
-            .filter(x->{
-                if(words.isBlank())return true;
-                String corpus=lower(x.s("title")+" "+x.s("abstractText")+" "+join(x.rows("authors").stream().map(a->a.s("name")).toList()));
-                return Arrays.stream(words.split("\\s+")).allMatch(corpus::contains);
-            });
-    }
-    // Resolve only this response's buckets, inside one snapshot. Never cache private names.
-    private List<D> labels(String kind,List<D> buckets){
-        String table=switch(kind){
-            case "fields","institutions"->kind;
-            case "authors"->"scholars";
-            default->null;
+        return x->{
+            if(!types.isEmpty()&&!types.contains(x.s("type")))return false;
+            if(y0>0&&Records.year(x)<y0||y1>0&&(Records.year(x)<=0||Records.year(x)>y1))return false;
+            if(q.s("dataScope").equals("REAL")&&Governance.simulated(x)||
+                q.s("dataScope").equals("SIMULATED")&&!Governance.simulated(x))return false;
+            if(!sources.isEmpty()&&!sources.contains(x.o("source").s("name")))return false;
+            if(!fields.isEmpty()&&x.rows("fields").stream().noneMatch(f->fields.contains(f.s("fieldId"))))return false;
+            if(!fieldBucket.isBlank()&&!any(List.of(fieldBucket),x.rows("fields"),"fieldId"))return false;
+            if(!inst.isEmpty()&&!any(inst,x.rows("institutions"),"institutionId"))return false;
+            if(!authors.isEmpty()&&!any(authors,x.rows("authors"),"scholarId"))return false;
+            for(String id:coauthors)if(!Records.hasAuthor(x,id))return false;
+            if(!q.s("authorName").isBlank()&&x.rows("authors").stream().noneMatch(a->includes(a.s("name"),q.s("authorName"))))return false;
+            if(words.isBlank())return true;
+            String corpus=lower(x.s("title")+" "+x.s("abstractText")+" "+join(x.rows("authors").stream().map(a->a.s("name")).toList()));
+            for(String token:tokens)if(!corpus.contains(token))return false;
+            return true;
         };
+    }
+    private static final Map<String,String> FACET_TABLES=Map.of("fields","fields","institutions","institutions","authors","scholars");
+    private List<D> labels(String kind,List<D> buckets){
+        String table=FACET_TABLES.get(kind);
         Map<String,D> names=table==null?Map.of():store.findMany(table,buckets.stream().map(b->b.s("key")).toList());
+        return labels(kind,buckets,names);
+    }
+    private static List<D> labels(String kind,List<D> buckets,Map<String,D> names){
         return buckets.stream().map(b->{
             String id=b.s("key");
             D item=names.get(id);
@@ -79,26 +90,74 @@ public final class Discovery {
             return d("key",id,"label",label,"count",b.n("doc_count"));
         }).toList();
     }
-    D facets(D aggregations){
+    // The six aggregations contain at most 100 buckets each. Resolve public names and
+    // the index watermark in one statement, without retaining names between requests.
+    D searchMetadata(D aggregations){
+        if(store instanceof Store.Sql sql){
+            Map<String,List<String>> keys=new LinkedHashMap<>();
+            FACET_TABLES.forEach((kind,table)->keys.put(table,aggregations.o(kind).rows("buckets").stream().map(b->b.s("key")).toList()));
+            keys.put("meta",List.of("index"));
+            var rows=sql.query(c->SqlCatalog.searchMetadata(c,keys));
+            D result=d();
+            for(String key:List.of("types","years","fields","institutions","authors","sources")){
+                var names=rows.getOrDefault(FACET_TABLES.get(key),Map.of());
+                result.put(key,labels(key,aggregations.o(key).rows("buckets"),names));
+            }
+            return d("facets",result,"dataUpdatedAt",rows.getOrDefault("meta",Map.of()).getOrDefault("index",d()).get("updated"));
+        }
         return store.readSnapshot(()->{
             D result=d();
             for(String key:List.of("types","years","fields","institutions","authors","sources"))
                 result.put(key,labels(key,aggregations.o(key).rows("buckets")));
-            return result;
+            D meta=store.find("meta","index");
+            return d("facets",result,"dataUpdatedAt",meta==null?null:meta.get("updated"));
         });
     }
-    List<D> buckets(List<D> list,Function<D,List<String>> values,String kind){
-        var counts=new HashMap<String,Long>();
-        for(D row:list)for(String key:new HashSet<>(values.apply(row)))if(key!=null&&!key.isBlank())counts.merge(key,1L,Long::sum);
+    private List<D> buckets(String kind,Map<String,Long> counts){
         return labels(kind,counts.entrySet().stream().sorted(Map.Entry.<String,Long>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
             .map(e->d("key",e.getKey(),"doc_count",e.getValue())).toList());
     }
-    D facets(List<D> list){
-        return d("types",buckets(list,r->List.of(r.s("type")),"types"),"years",buckets(list,r->List.of(r.s("year")),"years"),
-            "fields",buckets(list,r->r.rows("fields").stream().map(f->f.s("fieldId")).toList(),"fields"),
-            "institutions",buckets(list,r->r.rows("institutions").stream().map(f->f.s("institutionId")).toList(),"institutions"),
-            "authors",buckets(list,r->r.rows("authors").stream().map(a->a.s("scholarId")).toList(),"authors"),
-            "sources",buckets(list,r->List.of(r.o("source").s("name")),"sources"));
+    private static final Map<String,Function<D,List<String>>> FACETS=Map.of(
+        "types",r->List.of(r.s("type")),"years",r->List.of(r.s("year")),
+        "fields",r->r.rows("fields").stream().map(f->f.s("fieldId")).toList(),
+        "institutions",r->r.rows("institutions").stream().map(f->f.s("institutionId")).toList(),
+        "authors",r->r.rows("authors").stream().map(a->a.s("scholarId")).toList(),
+        "sources",r->List.of(r.o("source").s("name")));
+
+    // Keep just the requested result window, counting all matches and their facets in the same pass.
+    D localPage(Consumer<Consumer<D>> scan,D q){
+        long page=Math.max(1,q.n("page")),size=q.n("pageSize")>0?q.n("pageSize"):20;
+        long window=page>Long.MAX_VALUE/size?Long.MAX_VALUE:page*size;
+        boolean facets=!Boolean.FALSE.equals(q.get("includeFacets"));
+        Map<String,Map<String,Long>> counts=new TreeMap<>();
+        if(facets)FACETS.keySet().forEach(key->counts.put(key,new HashMap<>()));
+        Comparator<D> order=order(q,true);
+        var top=new PriorityQueue<D>(order.reversed());
+        var matches=predicate(q,new HashSet<>(q.ids("fieldIds")));
+        class Window implements Consumer<D>{
+            long total;
+            public void accept(D row){
+                if(row.b("isWithdrawn")||!matches.test(row))return;
+                total++;
+                if(top.size()<window)top.add(row);
+                else if(order.compare(row,top.peek())<0){top.poll();top.add(row);}
+                if(facets)FACETS.forEach((key,values)->{
+                    var group=counts.get(key);
+                    for(String id:new HashSet<>(values.apply(row)))if(!id.isBlank())group.merge(id,1L,Long::sum);
+                });
+            }
+        }
+        var result=new Window();
+        scan.accept(result);
+        D groups=d();
+        counts.forEach((key,group)->groups.put(key,buckets(key,group)));
+        var list=top.stream().sorted(order).skip(window-size).map(Index.Results::withoutIndexFields).toList();
+        return d("list",list,"total",result.total,"page",page,"pageSize",size,"facets",facets?groups:null);
+    }
+    private D institutions(D q){
+        if(store instanceof Store.Sql sql)return store.readSnapshot(()->sql.query(c->SqlCatalog.institutions(c,q)));
+        return Records.page(store.all("institutions").stream()
+            .filter(i->includes(i.s("name")+" "+LABELS.getOrDefault(i.s("institutionId"),""),q.s("q"))).toList(),q);
     }
     private D scholarSummary(D s){
         return scholarSummary(s,id->store.find("institutions",id),id->store.find("fields",id));
@@ -168,6 +227,39 @@ public final class Discovery {
         return byParent.getOrDefault(parent,List.of()).stream()
             .map(f->f.with("children",remaining>0?fieldTree(byParent,f.s("fieldId"),remaining-1):List.of())).toList();
     }
+    private D related(Index.Css css,String id,long limit){
+        // Do not hold an RDS connection during the external index request.
+        List<String> ids=css.relatedCandidates(records.achievement(id));
+        return store.readSnapshot(()->{
+            var keys=new LinkedHashSet<>(ids);
+            keys.add(id);
+            var works=store.findMany("achievements",keys);
+            D origin=works.get(id);
+            if(!Records.visible(origin))throw ApiError.missing();
+            List<D> existing=ids.stream().distinct().map(works::get).filter(Records::visible).toList();
+            Set<String> contributors=new HashSet<>(Analytics.authors(origin));
+            existing.forEach(item->contributors.addAll(Analytics.authors(item)));
+            var people=store.findMany("scholars",contributors);
+            contributors.removeIf(author->!Records.visible(people.get(author)));
+            return Recommendations.related(origin,existing,contributors,limit);
+        });
+    }
+
+    private D suggestions(D q){
+        var hits=new LinkedHashMap<String,D>();
+        String text=q.s("q"),kind=q.s("kind");
+        long max=q.n("limit")>0?q.n("limit"):10;
+        Iterable<D> candidates=index instanceof Index.Css css?css.suggestions(text):store.scan("achievements");
+        for(D rec:candidates){
+            if(!Records.visible(rec))continue;
+            if(!kind.equals("AUTHOR")&&includes(rec.s("title"),text))
+                hits.put(rec.s("achievementId"),d("text",rec.s("title"),"kind","TITLE","resourceId",rec.s("achievementId")));
+            if(!kind.equals("TITLE"))for(D a:rec.rows("authors"))if(includes(a.s("name"),text))
+                hits.put(a.s("name")+a.s("scholarId"),d("text",a.s("name"),"kind","AUTHOR","resourceId",a.get("scholarId")));
+            if(hits.size()>=max)break;
+        }
+        return d("suggestions",limit(new ArrayList<>(hits.values()),max));
+    }
     Wire.Result run(Wire.Call c){
         D q=c.q;
         return switch(c.op){
@@ -177,27 +269,10 @@ public final class Discovery {
             case "listRelatedAchievements"->{
                 String id=c.p.s("achievementId");
                 long limit=q.n("limit")>0?q.n("limit"):5;
-                if(index instanceof Index.Css css){
-                    D origin=records.achievement(id);
-                    List<D> existing=css.relatedCandidates(origin).stream().map(candidate->store.find("achievements",candidate))
-                        .filter(Records::visible).toList();
-                    Set<String> contributors=new HashSet<>(Analytics.authors(origin));
-                    existing.forEach(item->contributors.addAll(Analytics.authors(item)));
-                    contributors.removeIf(author->!Records.visible(store.find("scholars",author)));
-                    yield ok(Recommendations.related(origin,existing,contributors,limit));
-                }
+                if(index instanceof Index.Css css)yield ok(related(css,id,limit));
                 yield ok(analytics.related(id,limit));
             }
-            case "suggestSearch"->{
-                var hits=new LinkedHashMap<String,D>();String text=q.s("q"),kind=q.s("kind");
-                var candidates=index instanceof Index.Css?
-                    index.search(d("q",text,"sort","relevance","pageSize",50,"includeFacets",false),this).rows("list"):records.published();
-                for(D rec:candidates){
-                    if(!kind.equals("AUTHOR")&&includes(rec.s("title"),text))hits.put(rec.s("achievementId"),d("text",rec.s("title"),"kind","TITLE","resourceId",rec.s("achievementId")));
-                    if(!kind.equals("TITLE"))for(D a:rec.rows("authors"))if(includes(a.s("name"),text))
-                        hits.put(a.s("name")+a.s("scholarId"),d("text",a.s("name"),"kind","AUTHOR","resourceId",a.get("scholarId")));
-                }yield ok(d("suggestions",limit(new ArrayList<>(hits.values()),q.n("limit")>0?q.n("limit"):10)));
-            }
+            case "suggestSearch"->ok(index instanceof Index.Css?suggestions(q):store.readSnapshot(()->suggestions(q)));
             case "listScholars"->ok(directory(q));
             case "getScholarPortal"->ok(store.readSnapshot(()->scholarPage(records.scholar(c.p.s("scholarId")),c.actor)));
             case "listScholarAchievements"->ok(store.readSnapshot(()->{
@@ -205,7 +280,7 @@ public final class Discovery {
                 return profileRecords(id,records.portal(id),q,false);
             }));
             case "listFields"->ok(d("list",fields(q.s("parentId"),q.b("includeChildren"))));
-            case "listInstitutions"->ok(Records.page(store.all("institutions").stream().filter(i->includes(i.s("name")+" "+LABELS.getOrDefault(i.s("institutionId"),""),q.s("q"))).toList(),q));
+            case "listInstitutions"->ok(institutions(q));
             case "getStatsOverview","getFieldStats","getInstitutionStats","getStatsDashboard",
                  "getHotTopics","getCoauthorNetwork"->analytics.run(c);
             default->throw ApiError.missing();

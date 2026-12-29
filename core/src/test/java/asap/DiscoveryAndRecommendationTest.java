@@ -134,6 +134,29 @@ class DiscoveryAndRecommendationTest {
     }
 
     @Test
+    void pageWindowKeepsExactTotalsAndFreshFacetLabels() {
+        for(String sort:List.of("relevance","updated_desc","year_desc","citations_desc")){
+            D query=d("sort",sort,"pageSize",1,"page",2);
+            D page=index.search(query,discovery);
+            var full=Discovery.filtered(store.all("searchIndex"),query,Set.of(),true);
+            assertEquals(3,page.n("total"));
+            assertEquals(full.get(1).s("achievementId"),page.rows("list").get(0).s("achievementId"));
+            assertEquals(2,page.o("facets").rows("types").get(0).n("count"));
+            assertTrue(index.search(query.with("page",4),discovery).rows("list").isEmpty());
+        }
+        store.save("scholars",Records.LIN,d("visibility","PRIVATE","name","Hidden"));
+        D page=index.search(d(),discovery);
+        assertTrue(page.o("facets").rows("authors").stream().anyMatch(b->b.s("label").equals(Records.LIN)));
+        String revision=store.require("meta","index").s("revision");
+        index.withdraw(a1Id,100);
+        assertNotEquals(revision,store.require("meta","index").s("revision"));
+        index.upsert(records.achievement(a1Id));
+        assertEquals(2,index.search(d(),discovery).n("total"));
+        store.delete("searchIndex",a2Id);
+        assertEquals(1,index.search(d(),discovery).n("total"));
+    }
+
+    @Test
     void detailSuggestionsDirectoryPortalsFieldsAndInstitutions() {
         // Detail
         D detail = (D) discovery.run(call("getAchievement", d("achievementId", a1Id), d(), null)).value();
