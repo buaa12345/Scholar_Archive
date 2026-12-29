@@ -1,0 +1,33 @@
+{
+  "PATENT": {
+    "TW": {
+      "G06F": "F0812",
+      "G06N": "F0812",
+      "H04L": "F0810",
+      "H04W": "F0810",
+      "H01L": "F0809",
+      "G05B": "F0811"
+    }
+  },
+  "PROJECT": {
+    "National Science Foundation": {
+      "Computer and Information Science and Engineering": "F0812",
+      "Mathematical Sciences": "F0701",
+      "Chemistry": "F0703",
+      "Biological Sciences": "F0710",
+      "Physics": "F0702"
+    }
+  },
+  "AWARD": {
+    "The World Academy of Sciences (TWAS)": {
+      "TWAS Prize in Chemical Sciences": "F0703",
+      "TWAS Prize in Biological Sciences": "F0710",
+      "TWAS Prize in Agricultural Sciences": "F09",
+      "TWAS Prize in Engineering Sciences": "F08",
+      "TWAS Prize in Earth Sciences": "F07",
+      "TWAS Prize in Medical Sciences": "F10",
+      "TWAS Prize in Mathematics": "F0701",
+      "TWAS Prize in Physics": "F0702"
+    }
+  }
+}

@@ -7,11 +7,12 @@ import static asap.Json.*;
 final class ReferenceData {
     private static final List<D> FIELDS=List.of(
         field("F02","Economics"),field("F0202","Applied Economics"),
-        field("F07","Science"),field("F0701","Mathematics"),field("F0702","Physics"),field("F0710","Biology"),
+        field("F07","Science"),field("F0701","Mathematics"),field("F0702","Physics"),
+        field("F0703","Chemistry"),field("F0710","Biology"),
         field("F08","Engineering and Information Science"),field("F0809","Electronic Science and Technology"),
         field("F0810","Information and Communication Engineering"),field("F0811","Control Science and Engineering"),
         field("F0812","Computer Science and Technology"),field("F0830","Environmental Science and Engineering"),
-        field("F10","Medicine"),field("F1001","Basic Medicine"),field("F-OTHER","Other"));
+        field("F09","Agriculture"),field("F10","Medicine"),field("F1001","Basic Medicine"),field("F-OTHER","Other"));
     private static final List<D> INSTITUTIONS=List.of(
         university("I-BUAA","Beihang University","北京航空航天大学","BUAA","Beijing University of Aeronautics and Astronautics"),
         university("I-PKU","Peking University","北京大学","PKU"),

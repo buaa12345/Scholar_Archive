@@ -10,9 +10,10 @@ KINDS = ("PAPER", "PATENT", "PROJECT", "AWARD")
 
 def grouped_sql(include_papers):
     kinds = KINDS if include_papers else KINDS[1:]
-    choices = ", ".join(f"'{kind}'" for kind in kinds)
-    return ("SELECT kind, COUNT(*) FROM asap_work FORCE INDEX (ix_summary) "
-            "WHERE visible=1 AND simulated=0 AND kind IN (" + choices + ") GROUP BY kind")
+    # Equality on all three leading index columns avoids grouping millions of rows.
+    return " UNION ALL ".join(
+        f"SELECT '{kind}', COUNT(*) FROM asap_work FORCE INDEX (ix_summary) "
+        f"WHERE visible=1 AND simulated=0 AND kind='{kind}'" for kind in kinds)
 
 
 def count_records(checkpoint=None):
@@ -22,15 +23,16 @@ def count_records(checkpoint=None):
                 type(checkpoint.get("total")) is not int or checkpoint["total"] < 0):
             raise ValueError("Expected a paper checkpoint")
         datetime.strptime(checkpoint["time"], "%Y-%m-%d %H:%M:%S")
+    limit = 180 if checkpoint is None else 10
     query = (
-        "SET SESSION MAX_EXECUTION_TIME=45000; SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; "
+        f"SET SESSION MAX_EXECUTION_TIME={limit * 1000}; SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; "
         "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY; "
         "SELECT DATE_FORMAT(UTC_TIMESTAMP()+INTERVAL 8 HOUR,'%Y-%m-%d %H:%i:%s'); "
         + grouped_sql(checkpoint is None) + "; COMMIT;"
     )
     output = subprocess.check_output(
         ["/usr/bin/mysql", "--protocol=SOCKET", "--batch", "--skip-column-names", "--raw",
-         "--quick", "scholar_947_bulk", "-e", query], text=True, timeout=50)
+         "--quick", "scholar_947_bulk", "-e", query], text=True, timeout=limit + 5)
     stamp, *rows = output.splitlines()
     datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
     counts = dict.fromkeys(KINDS, 0)
@@ -44,6 +46,8 @@ def count_records(checkpoint=None):
             raise ValueError("Invalid grouped counts")
         counts[kind] = int(number)
         seen.add(kind)
+    if seen != set(KINDS):
+        raise ValueError("Incomplete catalog counts")
     result = {"scope": "PUBLIC_REAL", "time": stamp, "total": sum(counts.values()), "byType": counts}
     if checkpoint is not None:
         result.update(scope="CHECKPOINT_ESTIMATE", paperTime=checkpoint["time"])

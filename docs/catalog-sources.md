@@ -22,6 +22,8 @@
 | PROJECT | `project.fundingSource`、`project.projectNumber`、`project.startDate`、`project.endDate`。角色用 `PROJECT_LEADER` 或 `PROJECT_MEMBER`。 | 资助方加项目号去重。项目参与机构需核对目录中的机构 ID。 |
 | AWARD | `award.awardName`、`award.awardDate`、`award.awardingBody`、可选 `award.awardNumber`。角色为 `AWARD_RECIPIENT`。 | 有官方编号时按授奖方和编号去重。无编号时可用来源、年份、奖项、类别和获奖人的稳定组合生成内部来源键，保留人工核对。只有来源明确属于同一奖项的一组共同完成人才能合并。 |
 
+批量文件可在独立主机上使用[离线预处理工具](prepare-catalog.md)完成分类映射、重复行过滤、冲突分组、分片和摘要校验。
+
 ## 执行与验收
 
 1. 确认管理员的治理写入服务与全库快照读取的 `scholar_947_bulk` 是同一正式目录。演示库和正式库相互独立。核对源注册和授权后，在 **Harvesting Jobs → New job** 选择对应文件来源并显式启动。每种类型先取小批量，保留任务 ID、源文件摘要、成功数和待复核数。原始文件和凭证均留在受控存储中。

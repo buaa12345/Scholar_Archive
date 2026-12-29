@@ -29,6 +29,8 @@ class CatalogCountsTest(unittest.TestCase):
         for exact in (True, False):
             sql = catalog.grouped_sql(exact)
             rows = db.execute(sql.replace(" FORCE INDEX (ix_summary)", ""))
+            rows = list(rows)
+            self.assertEqual(len(rows), 4 if exact else 3)
             reply = "2026-01-01 10:02:00\n" + "".join(f"{k}\t{n}\n" for k, n in rows)
             with patch("catalog_counts.subprocess.check_output", return_value=reply) as mysql:
                 counts = catalog.count_records(None if exact else self.checkpoint)
@@ -43,7 +45,7 @@ class CatalogCountsTest(unittest.TestCase):
         self.assertIsNone(self.report(self.checkpoint)["counterDifference"])
 
     def test_missing_types_and_rejected_counts(self):
-        with patch("catalog_counts.subprocess.check_output", return_value="2026-01-01 10:02:00\nAWARD\t1\n"):
+        with patch("catalog_counts.subprocess.check_output", return_value="2026-01-01 10:02:00\nPAPER\t0\nPATENT\t0\nPROJECT\t0\nAWARD\t1\n"):
             summary = catalog.count_records()
         self.assertEqual(summary["byType"], {"PAPER": 0, "PATENT": 0, "PROJECT": 0, "AWARD": 1})
         self.assertEqual(self.report(summary)["counterDifference"], -2)
@@ -54,3 +56,5 @@ class CatalogCountsTest(unittest.TestCase):
         with patch("catalog_counts.subprocess.check_output", return_value="2026-01-01 10:02:00\nPAPER\t2\n"):
             with self.assertRaises(ValueError):
                 catalog.count_records(self.checkpoint)
+            with self.assertRaises(ValueError):
+                catalog.count_records()
