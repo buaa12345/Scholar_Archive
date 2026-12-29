@@ -115,7 +115,7 @@ function appeal(){return run(async()=>{
             <EvidenceFiles v-model="files" :scholar-id="claim.scholarId" />
             <div v-if="admin&&claim.status==='PENDING_REVIEW'" class="action-box">
               <h2>Review the application</h2><div class="checks"><label v-for="[value,name] in checks" :key="value">
-                <input v-model="checked" type="checkbox" :value="value"> {{name}}</label></div>
+                <input v-model="checked" type="checkbox" :value="value" :disabled="!!pendingDecision||busy"> {{name}}</label></div>
               <label class="field">Reviewer feedback <textarea v-model="comment" rows="3" maxlength="2000" :disabled="!!pendingDecision"></textarea></label>
               <div v-if="!pendingDecision" class="form-actions">
                 <button type="button" class="primary" :disabled="busy" @click="requestReview('APPROVE')">Approve and grant access</button>
