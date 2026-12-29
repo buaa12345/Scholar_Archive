@@ -11,6 +11,7 @@ import org.springframework.boot.*;
 import org.springframework.boot.autoconfigure.*;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.annotation.*;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -48,6 +49,18 @@ public class AsapApplication {
                 throw new IllegalStateException("Worker did not finish before its lease window");
             }
             ScheduledExecutorService poll=Executors.newScheduledThreadPool(2);
+            var stopped=new CountDownLatch(1);
+            // Stop periodic work before Spring destroys the API and its database pool.
+            context.addApplicationListener(event->{
+                if(!(event instanceof ContextClosedEvent closed)||closed.getApplicationContext()!=context)return;
+                poll.shutdown();
+                try{
+                    if(!poll.awaitTermination(5,TimeUnit.SECONDS))poll.shutdownNow();
+                }catch(InterruptedException e){
+                    poll.shutdownNow();
+                    Thread.currentThread().interrupt();
+                }finally{stopped.countDown();}
+            });
             try{
                 if(worker)poll.scheduleWithFixedDelay(()->{
                     try{if(role==Settings.Role.CRAWL_EXECUTOR)api.worker.crawl();else api.worker.data();}
@@ -66,7 +79,7 @@ public class AsapApplication {
                 if((role==Settings.Role.ONLINE||role==Settings.Role.DATA_EXECUTOR)&&maintenanceOn){
                     poll.scheduleWithFixedDelay(api::runDailyMaintenance,30_000,3_600_000,TimeUnit.MILLISECONDS);
                 }
-                new CountDownLatch(1).await();
+                stopped.await();
             }finally{poll.shutdownNow();}
         }
     }
