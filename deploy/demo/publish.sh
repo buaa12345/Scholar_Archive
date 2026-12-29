@@ -16,6 +16,7 @@ restore() {
 }
 if [[ "${1:-}" == restore ]]; then restore; exit 0; fi
 wait_ready http://127.0.0.1:18442/readyz
+python3 /data/scholar-full-v1/verify.py 18442 /data/scholar-full-v1/snapshot.json
 systemctl is-active --quiet scholar-full-v1
 PYTHONPATH="$PWD/bin/certbot" /usr/bin/python3 bin/certbot/bin/certbot --version
 install -d -m755 edge acme acme/.well-known acme/.well-known/acme-challenge
@@ -29,13 +30,17 @@ systemctl start scholar-demo-edge.service
 timeout 90 /bin/bash ops/certificate.sh issue
 install -m644 ops/nginx-tls.conf edge/tls.conf
 systemctl reload scholar-demo-edge.service
+ready=false
 for i in {1..20}; do
     if curl --noproxy '*' -fsS --max-time 3 --resolve "$IP:443:127.0.0.1" "https://$IP/readyz" | grep -q FULL_DEMO; then
+        ready=true
         break
     fi
     sleep 1
 done
-curl --noproxy '*' -fsS --max-time 4 --resolve "$IP:443:127.0.0.1" "https://$IP/healthz" | grep -q '"records":10643341'
+test "$ready" = true
+curl --noproxy '*' -fsS --max-time 4 --resolve "$IP:443:127.0.0.1" "https://$IP/healthz" |
+  python3 /data/scholar-full-v1/verify.py --health /data/scholar-full-v1/snapshot.json
 systemctl enable scholar-demo-v1.service scholar-demo-edge.service
 systemctl enable --now scholar-demo-cert.timer
 systemctl disable scholar-full-v1.service

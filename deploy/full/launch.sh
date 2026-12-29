@@ -5,7 +5,9 @@ cd /data/scholar-full-v1
 full=scholar-full-v1
 old=scholar-ro-3e5a89e
 stage=scholar-full-stage-v1
-total=10643341
+if [[ "${1:-}" == stage || "${1:-}" == publish ]];then
+  total=$(python3 -c 'import json;print(int(json.load(open("snapshot.json"))["records"]))')
+fi
 start_server(){
   local unit=$1 port=$2 bind=$3 dir=$4 heap=$5 mem=$6 classpath=$7
   shift 7
@@ -15,7 +17,7 @@ start_server(){
     "${cap[@]}" -p MemoryMax="$mem" -p CPUQuota=200% -p Nice=10 -p SuccessExitStatus=143 -p Restart=on-failure -p RestartSec=10 -p PrivateTmp=yes \
     --setenv=ASAP_PORT="$port" --setenv=ASAP_BIND="$bind" --setenv=ASAP_DB_MIGRATE=false --setenv=ASAP_SEED=false \
     /usr/bin/java -Xms96m -Xmx"$heap" -XX:ActiveProcessorCount=2 -XX:+UseG1GC -Dsun.net.httpserver.maxReqTime=10 \
-    -Dsun.net.httpserver.maxRspTime=35 -Dsun.net.httpserver.maxConnections=64 -cp "$classpath" "$@"
+    -Dsun.net.httpserver.maxRspTime=35 -Djdk.httpserver.maxConnections=512 -cp "$classpath" "$@"
 }
 health(){
   for i in {1..50};do
@@ -33,7 +35,7 @@ restore(){
 }
 case "${1:-}" in
  stage)
-  start_server "$stage" 18441 127.0.0.1 "$PWD" 800m 1800M 'classes:lib/*' asap.Archive index "$total"
+  start_server "$stage" 18441 127.0.0.1 "$PWD" 800m 1800M 'classes:lib/*' asap.Archive index snapshot.json
   health 18441 "$total"
   python3 verify.py 18441 ;;
  publish)

@@ -10,11 +10,31 @@ final class Totals extends SimpleCollector {
     static final class Bucket {
         final String id,name;
         long count,citations;
-        final Map<Integer,Long> years=new TreeMap<>();
+        final NavigableMap<Integer,Long> years=new TreeMap<>();
+        int[] bins;
         Bucket(String key,String label){id=key;name=label;}
         void add(int year,long c){
             count++;citations+=c;
             if(year>0)years.merge(year,1L,Long::sum);
+        }
+        void increment(int slot,int width){
+            count++;
+            if(slot<0)return;
+            if(bins==null)bins=new int[width];
+            bins[slot]++;
+        }
+        long between(int from,int to,int base){
+            if(from>to)return 0;
+            if(bins==null)return years.subMap(from,true,to,true).values().stream().mapToLong(Long::longValue).sum();
+            long sum=0;
+            for(int i=Math.max(0,from-base);i<bins.length&&i<=to-base;i++)sum+=bins[i];
+            return sum;
+        }
+        void mergeCounts(Bucket other){
+            count+=other.count;
+            if(other.bins==null)return;
+            if(bins==null)bins=other.bins;
+            else for(int i=0;i<bins.length;i++)bins[i]+=other.bins[i];
         }
         List<D> trend(){return years.entrySet().stream().map(e->d("year",e.getKey(),"count",e.getValue())).toList();}
         List<D> byType(){return List.of(d("type","PAPER","count",count));}
@@ -28,25 +48,60 @@ final class Totals extends SimpleCollector {
         private volatile List<Bucket> ordered;
         long assignments;
         SortedSetDocValues values;
+        // One byte per document only for small single-valued dictionaries. Zero means absent.
+        Map<Integer,byte[]> ordinals;
+        byte[] column;
         Bucket[] lookup;
         Group(String name){key=name;}
-        void open(LeafReader reader)throws IOException{
+        void open(LeafReaderContext ctx,boolean preload)throws IOException{
+            LeafReader reader=ctx.reader();
             values=DocValues.getSortedSet(reader,key);
             lookup=new Bucket[Math.toIntExact(values.getValueCount())];
+            if(preload&&lookup.length>0&&lookup.length<=255&&DocValues.unwrapSingleton(values)!=null){
+                if(ordinals==null)ordinals=new HashMap<>();
+                ordinals.put(ctx.ord,new byte[reader.maxDoc()]);
+            }
+            column=ordinals==null?null:ordinals.get(ctx.ord);
         }
-        void add(int doc,int year,long c,boolean countsOnly)throws IOException{
+        private Bucket bucket(int ord)throws IOException{
+            Bucket b=lookup[ord];
+            if(b==null){
+                String text=values.lookupOrd(ord).utf8ToString();
+                int sep=text.indexOf('\t');
+                b=lookup[ord]=map.computeIfAbsent(text.substring(0,sep),id->new Bucket(id,text.substring(sep+1)));
+            }
+            return b;
+        }
+        void add(int doc,int year,long c,boolean countsOnly,int slot,int width)throws IOException{
+            if(countsOnly&&column!=null){
+                int code=Byte.toUnsignedInt(column[doc]);
+                if(code!=0)bucket(code-1).increment(slot,width);
+                return;
+            }
             if(!values.advanceExact(doc))return;
             for(int i=0,n=values.docValueCount();i<n;i++){
                 int ord=(int)values.nextOrd();
-                Bucket b=lookup[ord];
-                if(b==null){
-                    String text=values.lookupOrd(ord).utf8ToString();
-                    int sep=text.indexOf('\t');
-                    b=lookup[ord]=map.computeIfAbsent(text.substring(0,sep),id->new Bucket(id,text.substring(sep+1)));
-                }
-                if(countsOnly)b.count++;
+                if(column!=null)column[doc]=(byte)(ord+1);
+                Bucket b=bucket(ord);
+                if(countsOnly)b.increment(slot,width);
                 else {b.add(year,c);assignments++;}
             }
+        }
+        void slice(Group target,int from,int to,int base){
+            for(Bucket b:map.values()){
+                long n=b.between(from,to,base);
+                if(n>0){
+                    var selected=new Bucket(b.id,b.name);
+                    selected.count=n;
+                    target.map.put(b.id,selected);
+                }
+            }
+        }
+        void mergeCounts(Group other){
+            other.map.forEach((id,b)->map.merge(id,b,(left,right)->{
+                left.mergeCounts(right);
+                return left;
+            }));
         }
         // Groups are immutable after collection. Reuse the order across directory and ranking pages.
         synchronized List<Bucket> sorted(){
@@ -90,35 +145,89 @@ final class Totals extends SimpleCollector {
             for(int i=start;i<Math.min(rows.size(),start+size);i++)result.add(rows.get(i).item(key,i+1));
             return d("page",page,"pageSize",size,"total",rows.size(),"list",result);
         }
-        void finish(){values=null;lookup=null;}
+        void finish(){values=null;lookup=null;column=null;}
     }
     final Group field=new Group("field"),institution=new Group("institution"),source=new Group("source");
     final Bucket all=new Bucket("all","Papers");
     private final boolean countsOnly;
+    private final int firstYear,width;
+    private boolean preload;
+    static Totals snapshot(IndexReader reader){
+        Totals t=new Totals();
+        // Only the initial full scan fills columns, before the reader accepts queries.
+        t.preload=3L*reader.maxDoc()<=Math.min(64L*1024*1024,Runtime.getRuntime().maxMemory()/8);
+        return t;
+    }
     Totals(){this(false);}
-    Totals(boolean countsOnly){this.countsOnly=countsOnly;}
+    Totals(boolean countsOnly){this(countsOnly,1,0);}
+    private Totals(boolean countsOnly,int firstYear,int width){
+        this.countsOnly=countsOnly;this.firstYear=firstYear;this.width=width;
+    }
+    // Only retain a dense histogram when bounded by the whole snapshot's dimensions.
+    int yearWidth(){
+        var years=all.years;
+        if(years.isEmpty())return 0;
+        int span=years.lastKey()-years.firstKey()+1;
+        long groups=1L+field.map.size()+institution.map.size()+source.map.size();
+        return span<=512&&groups*span<=32768?span:0;
+    }
+    Totals facetCollector(){
+        int span=yearWidth();
+        Totals t=span==0?new Totals(true):new Totals(true,all.years.firstKey(),span);
+        t.field.ordinals=field.ordinals;
+        t.institution.ordinals=institution.ordinals;
+        t.source.ordinals=source.ordinals;
+        return t;
+    }
+    CollectorManager<Totals,Totals> facetManager(){
+        return new CollectorManager<>(){
+            public Totals newCollector(){return facetCollector();}
+            public Totals reduce(Collection<Totals> results){
+                Totals merged=facetCollector();
+                for(var part:results){
+                    part.release();
+                    merged.all.mergeCounts(part.all);
+                    merged.field.mergeCounts(part.field);
+                    merged.institution.mergeCounts(part.institution);
+                    merged.source.mergeCounts(part.source);
+                }
+                return merged;
+            }
+        };
+    }
+    Totals slice(int from,int to){
+        if(countsOnly&&width==0)throw new IllegalStateException("No year breakdown");
+        var selected=new Totals(true);
+        selected.all.count=all.between(from,to,firstYear);
+        field.slice(selected.field,from,to,firstYear);
+        institution.slice(selected.institution,from,to,firstYear);
+        source.slice(selected.source,from,to,firstYear);
+        return selected;
+    }
     long bylines,undated;
     NumericDocValues years,refs,names;
     public ScoreMode scoreMode(){return ScoreMode.COMPLETE_NO_SCORES;}
     protected void doSetNextReader(LeafReaderContext ctx)throws IOException{
         var r=ctx.reader();
-        if(!countsOnly){
-            years=DocValues.getNumeric(r,"year");refs=DocValues.getNumeric(r,"citations");names=DocValues.getNumeric(r,"bylines");
-        }
-        field.open(r);institution.open(r);source.open(r);
+        if(!countsOnly||width>0)years=DocValues.getNumeric(r,"year");
+        if(!countsOnly){refs=DocValues.getNumeric(r,"citations");names=DocValues.getNumeric(r,"bylines");}
+        field.open(ctx,preload);institution.open(ctx,preload);source.open(ctx,preload);
     }
     public void collect(int doc)throws IOException{
         int y=0;
         long c=0;
-        if(countsOnly)all.count++;
+        if(years!=null&&years.advanceExact(doc))y=(int)years.longValue();
+        int slot=width==0||y==0?-1:y-firstYear;
+        if(countsOnly)all.increment(slot,width);
         else{
-            if(years.advanceExact(doc))y=(int)years.longValue();
             if(refs.advanceExact(doc))c=refs.longValue();
             if(names.advanceExact(doc))bylines+=names.longValue();
             if(y==0)undated++;
             all.add(y,c);
         }
-        field.add(doc,y,c,countsOnly);institution.add(doc,y,c,countsOnly);source.add(doc,y,c,countsOnly);
+        field.add(doc,y,c,countsOnly,slot,width);
+        institution.add(doc,y,c,countsOnly,slot,width);
+        source.add(doc,y,c,countsOnly,slot,width);
     }
     void release(){field.finish();institution.finish();source.finish();years=refs=names=null;}
     D facets(){return d("types",List.of(d("key","PAPER","label","Paper","count",all.count)),

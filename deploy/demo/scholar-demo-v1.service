@@ -21,7 +21,7 @@ Environment=ASAP_BIND=127.0.0.1 ASAP_PORT=18442 ASAP_DATA_DIR=/var/lib/scholar-d
 MemoryMax=1900M
 CPUQuota=200%
 Nice=5
-ExecStart=/usr/bin/java -Xms96m -Xmx780m -XX:ActiveProcessorCount=2 -Dsun.net.httpserver.maxReqTime=15 -Dsun.net.httpserver.maxRspTime=35 -Dsun.net.httpserver.maxConnections=80 -cp classes:/data/scholar-full-v1/classes:lib/*:/data/scholar-full-v1/lib/* asap.DemoMain /data/scholar-full-v1/index 10643341
+ExecStart=/usr/bin/java -Xms96m -Xmx780m -XX:ActiveProcessorCount=2 -Dsun.net.httpserver.maxReqTime=15 -Dsun.net.httpserver.maxRspTime=35 -Djdk.httpserver.maxConnections=512 -cp classes:/data/scholar-full-v1/classes:lib/*:/data/scholar-full-v1/lib/* asap.DemoMain /data/scholar-full-v1/index /data/scholar-full-v1/snapshot.json
 SuccessExitStatus=143
 Restart=on-failure
 RestartSec=5

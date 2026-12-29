@@ -24,7 +24,7 @@ function skip(){document.getElementById('app-main')?.focus()}
 <template>
   <a class="skip-link" href="#app-main" @click.prevent="skip">Skip to content</a>
   <div v-if="preview||demo" class="demo">
-    <span>{{demo?'Course demo':full?'Read-only archive':'Read-only preview'}} · {{feed?.records?.toLocaleString('en-US')??'…'}} public records</span>
+    <span>{{demo?'Course demo':full?'Read-only archive':'Read-only preview'}} · {{feed?.records?.toLocaleString('en-US')??'…'}} {{full?'indexed papers':'public records'}}</span>
     <span v-if="feed?.import?.total">{{full?'Snapshot':'Imported '+feed.import.total.toLocaleString('en-US')+' ·'}} {{feed.import.time}} CST</span>
   </div>
   <header class="top" :class="{'menu-open':menuOpen,'signed-in':current}" @keydown.esc="menuOpen=false">

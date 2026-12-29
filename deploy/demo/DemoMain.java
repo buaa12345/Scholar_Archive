@@ -40,14 +40,14 @@ public final class DemoMain {
         }
     }
 
-    DemoMain(Path index, int count) throws IOException {
+    DemoMain(Path index, String expected) throws IOException {
         settings = Settings.env(Settings.Role.ONLINE);
         if (!settings.jdbc().startsWith(DATABASE) || !settings.dbUser().equals("scholar_demo_v1")
             || settings.seed() || settings.migrate() || settings.liveSources() || settings.cloud() || !settings.blobMode().equals("file")
             || !settings.bind().equals("127.0.0.1") || !settings.data().isAbsolute()) {
             throw new IllegalStateException("Invalid isolated deployment settings");
         }
-        archive = new Archive(index, count);
+        archive = Archive.open(index, expected);
         // One pool across all three roles. Public archive requests never borrow a connection.
         database = new HikariDataSource();
         database.setJdbcUrl(settings.jdbc());
@@ -150,7 +150,7 @@ public final class DemoMain {
     }
 
     public static void main(String[] args) throws Exception {
-        DemoMain app = new DemoMain(Path.of(args[0]), Integer.parseInt(args[1]));
+        DemoMain app = new DemoMain(Path.of(args[0]), args[1]);
         var server = PortableMain.serve(app.settings, app::handle);
         var tasks = Executors.newSingleThreadScheduledExecutor();
         tasks.scheduleWithFixedDelay(() -> {

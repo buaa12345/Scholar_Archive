@@ -13,9 +13,6 @@ public final class PortableMain {
         Settings s=Settings.env(Settings.role(args[0]));
         if(s.cloud())throw new IllegalArgumentException("Use the Spring Boot artifacts in cloud mode.");
         if(s.role()==GATEWAY){
-            // A burst of 300 keep-alive clients exceeds the JDK server's default idle pool
-            // of 200. Closing surplus sockets races the next request on the same connection.
-            System.getProperties().putIfAbsent("sun.net.httpserver.maxIdleConnections","512");
             serve(s,new Gateway(s)::run);
             return;
         }
@@ -34,9 +31,17 @@ public final class PortableMain {
         var server=serve(s,api::handle);
         Runtime.getRuntime().addShutdownHook(new Thread(()->{server.stop(1);if(executor!=null)executor.shutdownNow();api.close();}));
     }
+    static HttpServer listener(Settings settings,int workers)throws java.io.IOException{
+        // Keep the idle pool large enough for a burst of 300 keep-alive clients.
+        System.getProperties().putIfAbsent("sun.net.httpserver.maxIdleConnections","512");
+        var server=HttpServer.create(new InetSocketAddress(settings.bind(),settings.port()),512);
+        // Bound queued exchanges. Apply backpressure to the dispatcher on overload.
+        server.setExecutor(new ThreadPoolExecutor(workers,workers,0,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(384),new ThreadPoolExecutor.CallerRunsPolicy()));
+        return server;
+    }
     static HttpServer serve(Settings settings,Function<Wire.Request,Wire.Response> handler)throws java.io.IOException{
-        var server=HttpServer.create(new InetSocketAddress(settings.bind(),settings.port()),64);
-        server.setExecutor(Executors.newFixedThreadPool(18));
+        var server=listener(settings,18);
         server.createContext("/",exchange->{
             try{
                 var uri=exchange.getRequestURI();

@@ -19,6 +19,9 @@ public final class Build {
         D s=read(Files.readAllBytes(base.resolve("current.json")));
         if(!Files.exists(base.resolve("pause.after.batch"))||s.n("total")!=total||!s.s("time").equals(timestamp))
             throw new IOException("Snapshot changed or import not paused");
+        reserve();
+    }
+    static void reserve()throws IOException{
         if(Files.getFileStore(Path.of(".")).getUsableSpace()<40L*1024*1024*1024)throw new IOException("Disk reserve reached");
     }
     static void facet(Document doc,String key,String id,String name){
@@ -39,7 +42,7 @@ public final class Build {
         int year=(int)Records.year(row);
         doc.add(new IntPoint("year",year));
         doc.add(new NumericDocValuesField("year",year));
-        doc.add(new NumericDocValuesField("citations",p.n("citationCount")));
+        doc.add(new NumericDocValuesField("citations",Math.max(0,p.n("citationCount"))));
         doc.add(new SortedDocValuesField("updated",new BytesRef(row.s("updatedAt"))));
         doc.add(new TextField("title",r.s("title"),Field.Store.NO));
         doc.add(new TextField("body",r.s("abstractText")+" "+p.s("keywords")+" "+p.s("doi")+" "+p.s("journalOrConference"),Field.Store.NO));
@@ -66,14 +69,69 @@ public final class Build {
         doc.add(new StoredField("record",stringify(r)));
         out.addDocument(doc);
     }
+    private static final String ELIGIBLE="w.visible=1 AND w.simulated=0 AND w.kind='PAPER'";
+    private static final String TOTALS="SELECT COUNT(*),COALESCE(SUM(w.citations),0),"+
+        "DATE_FORMAT(UTC_TIMESTAMP()+INTERVAL 8 HOUR,'%Y-%m-%d %H:%i:%s') FROM asap_work w WHERE "+ELIGIBLE+"; ";
+    private static final String DOCUMENTS="SELECT d.id,d.payload FROM asap_document d FORCE INDEX(PRIMARY) "+
+        "STRAIGHT_JOIN asap_work w ON w.work_id=d.id WHERE d.bucket='achievements' AND "+ELIGIBLE;
+    static final String CONSISTENT_SQL="SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; "+
+        "START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY; "+TOTALS+DOCUMENTS+" ORDER BY d.id; COMMIT;";
+    private static Process mysql(String sql)throws IOException{
+        return new ProcessBuilder("/usr/bin/mysql","--protocol=SOCKET","--default-character-set=utf8mb4","-NBr","--quick","scholar_947_bulk","-e",sql)
+           .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    }
+    private static Snapshot header(BufferedReader in)throws IOException{
+        String line=in.readLine();
+        if(line==null)throw new IOException("Missing SQL totals");
+        String[] fields=line.split("\t",-1);
+        if(fields.length!=3)throw new IOException("Malformed SQL totals");
+        return new Snapshot(Integer.parseInt(fields[0]),Long.parseLong(fields[1]),fields[2]);
+    }
+    private static IndexWriterConfig config(){
+        var cfg=new IndexWriterConfig(new StandardAnalyzer()).setRAMBufferSizeMB(320).setCommitOnClose(false).setUseCompoundFile(false);
+        return cfg.setMergePolicy(new TieredMergePolicy().setSegmentsPerTier(18).setMaxMergedSegmentMB(1024));
+    }
+    // An alternative to paused, checkpointed builds. A single read view is essential:
+    // new UUIDs can sort before a previous cursor and records can be withdrawn.
+    static Snapshot stream(BufferedReader in,IndexWriter out)throws Exception{
+        Snapshot source=header(in);
+        long refs=0;
+        int count=0;
+        for(String line;(line=in.readLine())!=null;){
+            int split=line.indexOf('\t');
+            if(split<1)throw new IOException("Malformed document row");
+            D doc=read(line.substring(split+1).getBytes(StandardCharsets.UTF_8));
+            add(out,line.substring(0,split),doc);
+            refs+=Math.max(0,doc.o("paper").n("citationCount"));
+            if(++count%limit==0){
+                reserve();
+                System.out.println(time()+" indexed="+count+" / "+source.records());
+            }
+        }
+        source.verify(out.getDocStats().numDocs,refs,source.asOf());
+        return source;
+    }
+    private static Snapshot consistent()throws Exception{
+        reserve();
+        Path path=Files.createDirectory(Path.of("index"));
+        try(var dir=FSDirectory.open(path);var out=new IndexWriter(dir,config())){
+            Process m=mysql(CONSISTENT_SQL);
+            try(var in=m.inputReader(StandardCharsets.UTF_8)){
+                Snapshot source=stream(in,out);
+                if(m.waitFor()!=0)throw new IOException("Snapshot transaction failed");
+                reserve();
+                out.setLiveCommitData(Map.of("snapshot",source.asOf(),"count",""+source.records(),"built",time(),"ready","yes").entrySet());
+                out.commit();
+                return source;
+            }finally{if(m.isAlive())m.destroy();}
+        }
+    }
     record Batch(String end,int count){}
     static Batch scan(IndexWriter out,String from,String until)throws Exception{
         if(!from.matches("[A-Za-z0-9_-]*"))throw new IOException("Invalid cursor");
-        String sql="START TRANSACTION READ ONLY; SELECT d.id,d.payload FROM asap_document d FORCE INDEX(PRIMARY) "+
-            "STRAIGHT_JOIN asap_work w ON w.work_id=d.id WHERE d.bucket='achievements' AND d.id>'"+from+"' "+
-            (until.isEmpty()?"":"AND d.id<='"+until+"' ")+"AND w.visible=1 AND w.simulated=0 AND w.kind='PAPER' ORDER BY d.id LIMIT "+limit+"; COMMIT;";
-        Process m=new ProcessBuilder("/usr/bin/mysql","--protocol=SOCKET","--default-character-set=utf8mb4","-NBr","--quick","scholar_947_bulk","-e",sql)
-           .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        String sql="START TRANSACTION READ ONLY; "+DOCUMENTS+" AND d.id>'"+from+"' "+
+            (until.isEmpty()?"":"AND d.id<='"+until+"' ")+"ORDER BY d.id LIMIT "+limit+"; COMMIT;";
+        Process m=mysql(sql);
         int count=0;String last=from;
         try(var in=m.inputReader(StandardCharsets.UTF_8)){
             for(String line;(line=in.readLine())!=null;){
@@ -85,6 +143,13 @@ public final class Build {
         return new Batch(last,count);
     }
     public static void main(String[] args)throws Exception{
+        Path manifest=Path.of("snapshot.json");
+        if(Files.exists(manifest))throw new IOException("Use a fresh staging directory");
+        if(args.length==1&&args[0].equals("--consistent")){
+            consistent().save(manifest);
+            return;
+        }
+        if(args.length!=2)throw new IllegalArgumentException("Pass --consistent or the frozen count and timestamp");
         long total=Long.parseLong(args[0]);String timestamp=args[1];
         check(total,timestamp);
         var workers=Executors.newFixedThreadPool(4);
@@ -95,10 +160,7 @@ public final class Build {
                 if(!timestamp.equals(meta.get("snapshot"))||reader.numDocs()!=Integer.parseInt(meta.get("count")))throw new IOException("Snapshot mismatch");
             }
             meta.put("snapshot",timestamp);
-            var cfg=new IndexWriterConfig(new StandardAnalyzer()).setRAMBufferSizeMB(320).setCommitOnClose(false).setUseCompoundFile(false);
-            var policy=new TieredMergePolicy().setSegmentsPerTier(18).setMaxMergedSegmentMB(1024);
-            cfg.setMergePolicy(policy);
-            try(var out=new IndexWriter(dir,cfg)){
+            try(var out=new IndexWriter(dir,config())){
                 while(!"yes".equals(meta.get("ready"))){
                     check(total,timestamp);
                     var jobs=new TreeMap<Integer,Future<Batch>>();
@@ -122,5 +184,13 @@ public final class Build {
                 }
             }
         }finally{workers.shutdownNow();}
+        check(total,timestamp);
+        Process m=mysql("START TRANSACTION READ ONLY; "+TOTALS+"COMMIT;");
+        try(var in=m.inputReader(StandardCharsets.UTF_8)){
+            Snapshot source=header(in);
+            if(m.waitFor()!=0||source.records()!=total)throw new IOException("Frozen source total mismatch");
+            check(total,timestamp);
+            new Snapshot(source.records(),source.citations(),timestamp).save(manifest);
+        }finally{if(m.isAlive())m.destroy();}
     }
 }

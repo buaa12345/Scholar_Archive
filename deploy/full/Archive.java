@@ -1,11 +1,9 @@
 package asap;
 import java.io.*;
-import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
-import com.sun.net.httpserver.*;
 import org.apache.lucene.analysis.standard.StandardAnalyzer;
 import org.apache.lucene.analysis.tokenattributes.CharTermAttribute;
 import org.apache.lucene.document.IntPoint;
@@ -24,24 +22,34 @@ public final class Archive {
     final Contract contract=new Contract(settings.contract());
     final DirectoryReader reader;
     final IndexSearcher searcher;
+    private final IndexSearcher facetSearch;
     final StandardAnalyzer analyzer=new StandardAnalyzer();
     final D stamp;
     final Totals global;
-    final Semaphore capacity=new Semaphore(3);
-    // The reader never changes in-place. Retain only the public top buckets for broad searches.
-    record Facets(long count,D groups){}
+    private final PublicQueries responses=new PublicQueries();
+    // Large directories retain top buckets only. Small ones can share exact counts across years.
+    record Facets(long count,D groups,Totals breakdown){}
     final Map<Query,FutureTask<Facets>> facets=Collections.synchronizedMap(new LinkedHashMap<>(32,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<Query,FutureTask<Facets>> entry){return size()>32;}
     });
     final Map<Query,Totals> cache=Collections.synchronizedMap(new LinkedHashMap<>(32,.75f,true){
         protected boolean removeEldestEntry(Map.Entry<Query,Totals> entry){return size()>24;}
     });
+    static Archive open(Path path,String expected)throws IOException{
+        // Keep numeric arguments for existing offline fixtures and legacy units.
+        if(expected.matches("[0-9]+"))return new Archive(path,Integer.parseInt(expected));
+        var source=Snapshot.load(Path.of(expected));
+        var live=new Archive(path,source.records());
+        source.verify(live.reader.numDocs(),live.global.all.citations,live.stamp.s("asOf"));
+        return live;
+    }
     Archive(Path path,int required)throws IOException{
         reader=DirectoryReader.open(FSDirectory.open(path));
         var info=reader.getIndexCommit().getUserData();
         if(!"yes".equals(info.get("ready"))||required!=reader.numDocs()||!String.valueOf(required).equals(info.get("count")))
             throw new IOException("Incomplete index");
         searcher=new IndexSearcher(reader);
+        facetSearch=new FacetSearch(reader);
         stamp=d("asOf",info.get("snapshot"),"dataVersion","full-"+reader.numDocs()+"-"+info.get("built"),
             "classificationVersion","as published","algorithmVersion","Lucene 9","dataScope","REAL","stale",false);
         global=aggregate(new MatchAllDocsQuery());
@@ -54,19 +62,29 @@ public final class Archive {
         if(query instanceof MatchAllDocsQuery&&global!=null)return global;
         Totals existing=cache.get(query);
         if(existing!=null)return existing;
-        var t=new Totals();searcher.search(query,t);t.release();
+        var t=query instanceof MatchAllDocsQuery?Totals.snapshot(reader):new Totals();
+        searcher.search(query,t);t.release();
         if(t.institution.map.size()+t.field.map.size()<1500)cache.put(query,t);
         return t;
     }
-    @SuppressWarnings("deprecation")
     private Facets collectFacets(Query query)throws IOException{
         Totals t=query instanceof MatchAllDocsQuery?global:cache.get(query);
-        if(t==null){
-            t=new Totals(true);
-            searcher.search(query,t);
-            t.release();
+        if(t==null)t=facetSearch.search(query,global.facetManager());
+        return new Facets(t.all.count,t.facets(),global.yearWidth()>0?t:null);
+    }
+    private Facets searchFacets(Query filter,D q,boolean requested)throws IOException{
+        if(global.yearWidth()>0&&(q.n("yearFrom")>0||q.n("yearTo")>0)){
+            int from=positive(q,"yearFrom",1),to=positive(q,"yearTo",Integer.MAX_VALUE);
+            Query base=query(q.with("yearFrom",0,"yearTo",0));
+            // For a narrow year range, prefer the Lucene range index to a full scan.
+            boolean broad=global.all.between(from,to,1)*2>=global.all.count;
+            Facets shared=searchFacets(base,requested&&(broad||base instanceof MatchAllDocsQuery));
+            if(shared!=null){
+                var selected=shared.breakdown().slice(from,to);
+                return new Facets(selected.all.count,requested?selected.facets():null,null);
+            }
         }
-        return new Facets(t.all.count,t.facets());
+        return searchFacets(filter,requested);
     }
     private Facets searchFacets(Query query,boolean requested)throws IOException{
         var task=requested?facets.computeIfAbsent(query,k->new FutureTask<>(()->collectFacets(k))):facets.get(query);
@@ -142,7 +160,7 @@ public final class Archive {
         var fields=reader.storedFields();
         for(int i=(page-1)*size;i<hits.scoreDocs.length;i++)items.add(Records.summary(get(fields,hits.scoreDocs[i].doc)));
         boolean include=q.b("includeFacets");
-        var result=searchFacets(filter,include);
+        var result=searchFacets(filter,q,include);
         long count=result!=null?result.count():hits.totalHits.relation==TotalHits.Relation.EQUAL_TO?
             hits.totalHits.value:searcher.count(filter);
         return d("list",items,"page",page,"pageSize",size,"total",count,
@@ -226,22 +244,22 @@ public final class Archive {
         if(!Set.of("GET","HEAD").contains(req.method()))return Response.json(405,d("code",40501,"msg","Read-only archive"));
         String path=req.path();
         if(path.equals("/healthz"))return Response.json(200,d("status","UP","records",reader.numDocs(),"authors",0,"readOnly",true,
-            "scope","FULL","asOf",stamp.s("asOf"),"import",d("time",stamp.s("asOf"),"total",reader.numDocs())));
+            "scope","FULL","asOf",stamp.s("asOf"),"dataVersion",stamp.s("dataVersion"),
+            "import",d("time",stamp.s("asOf"),"total",reader.numDocs())));
         if(path.equals("/")||path.equals("/index.html")||path.startsWith("/assets/")||path.equals("/reference/app.css")||path.equals("/reference/prototype.css"))return web.run(req);
         if(!path.startsWith("/api/v1/")||path.startsWith("/api/v1/admin/"))return Response.json(404,d("code",40401));
-        if(!capacity.tryAcquire())return Response.json(503,d("code",50301,"msg","Busy. Try again shortly."));
         try{
             var m=contract.match("GET",path);var r=m.route();
             if(r.bearer()&&!r.optional())throw ApiError.missing();
-            var data=run(r.op(),m.p(),contract.query(r,parameters(req.query())));
+            D q=contract.query(r,parameters(req.query()));
+            var key=new PublicQueries.Key(r.op(),path,stringify(q));
+            var data=responses.get(key,()->run(r.op(),m.p(),q));
             return Response.json(200,d("code",0,"data",data,"msg","success","traceId",id("tr_")));
-        }catch(ApiError e){return Response.json(e.status(),d("code",e.code,"msg",e.getMessage()));}
-        finally{capacity.release();}
+        }catch(ApiError e){return Response.json(e.status(),d("code",e.code,"msg",e.getMessage())).add(e.headers);}
     }
     public static void main(String[] args)throws Exception{
-        Archive live=new Archive(Path.of(args[0]),Integer.parseInt(args[1]));
-        var server=HttpServer.create(new InetSocketAddress(live.settings.bind(),live.settings.port()),48);
-        server.setExecutor(new ThreadPoolExecutor(6,6,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(32),new ThreadPoolExecutor.CallerRunsPolicy()));
+        Archive live=open(Path.of(args[0]),args[1]);
+        var server=PortableMain.listener(live.settings,16);
         server.createContext("/",ex->{
             try{
                 var uri=ex.getRequestURI();Response result;

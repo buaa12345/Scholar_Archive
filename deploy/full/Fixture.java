@@ -25,6 +25,7 @@ public class Fixture {
             }
             out.setLiveCommitData(Map.of("snapshot","2026-01-01 10:00:00","count","32","ready","yes","built",time()).entrySet());
         }
+        new Snapshot(32,528,"2026-01-01 10:00:00").save(path.resolveSibling(path.getFileName()+".json"));
         System.out.println(path);
     }
 }
