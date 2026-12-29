@@ -76,6 +76,8 @@ jobs:
             core/target/site/jacoco/
             core/target/surefire-reports/TEST-*.xml
             spring-runtime/target/surefire-reports/TEST-*.xml
+      - name: Build both archive modes and check Lucene using synthetic records
+        run: bash scripts/check-archive.sh
       - name: Assemble tested binaries and deployment templates
         run: bash scripts/package-release.sh
       - name: Exercise six images, MySQL, Elasticsearch and Nginx
