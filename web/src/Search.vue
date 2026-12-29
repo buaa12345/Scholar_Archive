@@ -6,6 +6,8 @@ import type {Bucket, Page, Researcher, SearchPage} from './api'
 import {catalogOptions, recordTypes, sourceLabel, typeLabel} from './catalog'
 import {message} from './workflow'
 
+const full=import.meta.env.VITE_FULL_INDEX==='1'
+const demo=import.meta.env.VITE_WORKFLOW_DEMO==='1'
 const route=useRoute(),router=useRouter()
 const page=ref<SearchPage|null>(null),busy=ref(false),error=ref(''),filterError=ref(''),revision=ref(0)
 const keyword=ref(''),authorName=ref(''),authorLookup=ref(''),institutionLookup=ref('')
@@ -44,6 +46,7 @@ function choose(key:Group,id:string,name:string){
   submit()
 }
 const facetLabel=(key:Group,id:string)=>key==='types'?typeLabel(id):key==='sources'?sourceLabel(id):labels.value[`${key}:${id}`]??id
+const visibleGroups=computed(()=>groups.filter(([key])=>!full||demo&&dataScope.value==='SIMULATED'||!['types','authorIds'].includes(key)))
 const chips=computed(()=>groups.flatMap(([key])=>selected.value[key].map(id=>({key,id,label:facetLabel(key,id)}))))
 function options(key:Group,facet:string){
   const results=new Map<string,Omit<Bucket,'count'>&{count?:number}>((page.value?.facets?.[facet]??[]).map(entry=>[entry.key,entry]))
@@ -137,7 +140,7 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
     <div class="crumb"><RouterLink to="/search">Scholar Archive</RouterLink> / Public portal</div>
     <h1>Search academic records</h1>
     <form class="search" @submit.prevent="submit" @keydown.esc="showSuggestions=false">
-      <input v-model="keyword" type="search" aria-label="Search keywords" maxlength="200" placeholder="Title, author or keyword" @focus="showSuggestions=true" @input="showSuggestions=true">
+      <input v-model="keyword" type="search" aria-label="Search keywords" maxlength="200" :placeholder="full?'Title, abstract, author, keyword or DOI':'Title, author or keyword'" @focus="showSuggestions=true" @input="showSuggestions=true">
       <button class="primary">Search</button>
     </form>
     <ul v-if="suggestions.length" class="suggestions" aria-label="Search suggestions">
@@ -152,27 +155,27 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
             <label for="year-from">From <input id="year-from" v-model="yearFrom" type="number" min="1000" max="2100"></label>
             <label for="year-to">To <input id="year-to" v-model="yearTo" type="number" min="1000" max="2100"></label>
           </div></fieldset>
-          <label for="author-name">Author name contains</label><input id="author-name" v-model="authorName" type="text" maxlength="100">
+          <label for="author-name">{{full?'Author name':'Author name contains'}}</label><input id="author-name" v-model="authorName" type="text" maxlength="100">
           <button class="pad-top">Apply filters</button>
         </form>
         <p v-if="filterError" class="errorbox" role="alert">{{filterError}}</p>
-        <label for="search-data-scope">Data scope</label><select id="search-data-scope" v-model="dataScope" @change="submit">
-          <option value="ALL">All public records</option><option value="REAL">Real metadata</option><option value="SIMULATED">Simulated records</option></select>
-        <fieldset v-for="[key,title,facet] in groups" :key="key" class="facet-group" :data-facet="key">
+        <template v-if="!full||demo"><label for="search-data-scope">Data scope</label><select id="search-data-scope" v-model="dataScope" @change="submit">
+          <option value="ALL">{{demo?'Full paper archive':'All public records'}}</option><option v-if="!demo" value="REAL">Real metadata</option><option value="SIMULATED">{{demo?"Demo records":"Simulated records"}}</option></select></template>
+        <fieldset v-for="[key,title,facet] in visibleGroups" :key="key" class="facet-group" :data-facet="key">
           <legend>{{title}}</legend>
           <input v-if="key==='authorIds'" v-model="authorLookup" type="search" aria-label="Find researcher" placeholder="Find a researcher">
           <input v-if="key==='institutionIds'" v-model="institutionLookup" type="search" aria-label="Find institution" placeholder="Find an institution">
           <div class="facet-options">
             <label v-for="entry in options(key,facet)" :key="entry.key" class="facet-option">
               <input type="checkbox" :checked="selected[key].includes(entry.key)" @change="choose(key,entry.key,entry.label)">
-              {{key==='types'?typeLabel(entry.key):key==='sources'?sourceLabel(entry.label):entry.label}} <span v-if="entry.count!=null">{{entry.count}}</span>
+              {{key==='types'?typeLabel(entry.key):key==='sources'?sourceLabel(entry.label):entry.label}} <span v-if="entry.count!=null">{{entry.count.toLocaleString('en-US')}}</span>
             </label>
             <p v-if="!options(key,facet).length" class="small muted">No matching options.</p>
           </div>
         </fieldset>
       </aside>
       <section class="results" :aria-busy="busy">
-        <div class="between"><div><strong aria-live="polite">{{page ? `${page.total} matching records` : 'Search results'}}</strong>
+        <div class="between"><div><strong aria-live="polite">{{page ? `${page.total.toLocaleString('en-US')} matching records` : 'Search results'}}</strong>
           <span v-if="page?.dataUpdatedAt" class="small muted"> · Index updated {{page.dataUpdatedAt}}</span></div>
           <div class="row"><label for="record-sort">Sort</label><select id="record-sort" v-model="sort" @change="submit">
             <option value="relevance">Relevance</option><option value="year_desc">Newest year</option>
@@ -195,10 +198,10 @@ const pageLimit=computed(()=>page.value?Math.max(1,Math.min(Math.ceil(page.value
           <article v-for="r in page.list" :key="r.achievementId" class="result">
             <div class="between"><h3><RouterLink :to="{name:'record',params:{id:r.achievementId},query:{from:route.fullPath}}">{{r.title}}</RouterLink></h3>
               <div><span v-if="r.isSimulated" class="tag orange">Simulated</span><span class="tag">{{typeLabel(r.type)}}</span></div></div>
-            <div class="author-links small"><template v-for="(author,i) in r.authors" :key="i">
+            <div class="author-links small"><template v-for="(author,i) in (full?r.authors?.slice(0,12):r.authors)" :key="i">
               <RouterLink v-if="author.scholarId" :to="`/scholar/${encodeURIComponent(author.scholarId)}`">{{author.name}}</RouterLink>
-              <span v-else>{{author.name}}</span></template></div>
-            <p class="small muted">{{r.year??'—'}} · {{referenceNames(r.institutions)}} · {{sourceLabel(r.source?.name??'Source unavailable')}}</p>
+              <span v-else>{{author.name}}</span></template><span v-if="full&&(r.authors?.length??0)>12">+{{(r.authors?.length??0)-12}} more</span></div>
+            <p class="small muted">{{r.year??'—'}}<template v-if="!full||r.institutions?.length"> · {{referenceNames(r.institutions)}}</template> · {{sourceLabel(r.source?.name??'Source unavailable')}}<span v-if="full&&r.citationCount!=null"> · {{r.citationCount.toLocaleString('en-US')}} citations</span></p>
           </article>
           <div class="pager"><span>Page {{page.page}} of {{pageLimit}}</span><div class="row">
             <label for="page-size">Per page</label><select id="page-size" v-model="size" @change="submit"><option v-for="n in [10,20,50,100]" :key="n">{{n}}</option></select>

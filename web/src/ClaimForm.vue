@@ -10,6 +10,7 @@ import EvidenceFiles from './EvidenceFiles.vue'
 import {message,useMutation} from './workflow'
 import type {Material} from './workflow'
 
+const demo=import.meta.env.VITE_WORKFLOW_DEMO==='1'
 const route=useRoute(),router=useRouter()
 const creating=computed(()=>route.path==='/profile-claim/new')
 const claimId=computed(()=>typeof route.query.claimId==='string'?route.query.claimId:'')
@@ -48,7 +49,7 @@ watch(()=>route.fullPath,async(path,_old,onCleanup)=>{
   statement.value='';consent.value=false;workPage.value=1;workQuery.value='';findWorks.value=''
   try{
     if(creating.value){
-      const [saved,optionsList]=await Promise.all([api<{draft:Draft|null}>('/profile-drafts/mine',options),catalogOptions(ctl.signal)])
+      const [saved,optionsList]=await Promise.all([api<{draft:Draft|null}>('/profile-drafts/mine',options),catalogOptions(ctl.signal,true)])
       if(ctl.signal.aborted)return
       fields.value=optionsList.fields;institutions.value=optionsList.institutions
       if(saved.draft){
@@ -86,7 +87,7 @@ watch(()=>[scholar.value?.scholarId,workPage.value,workQuery.value],async(_value
   const ctl=new AbortController();onCleanup(()=>ctl.abort());workLoading.value=true
   const base=workQuery.value?'/search/achievements':'/scholars/'+encodeURIComponent(scholar.value.scholarId)+'/achievements'
   try{
-    const data=await api<Page<RecordItem>>(base+qs({q:workQuery.value,page:workPage.value,pageSize:12}),{signal:ctl.signal})
+    const data=await api<Page<RecordItem>>(base+qs({q:workQuery.value,dataScope:demo&&workQuery.value?'SIMULATED':undefined,page:workPage.value,pageSize:12}),{signal:ctl.signal})
     if(!ctl.signal.aborted){choices.value=data.list;workTotal.value=data.total}
   }catch(e){if(!ctl.signal.aborted)workError.value=message(e)}
   finally{if(!ctl.signal.aborted)workLoading.value=false}
@@ -101,6 +102,10 @@ function saveDraft(){return run(async()=>{
 function sendEmail(){return run(async()=>{
   const {verificationId}=await api<{verificationId:string}>('/claim-email-verifications',{method:'POST',body:{scholarId:owner.value,email:email.value.trim()}})
   challenge.value=verificationId;emailProof.value=''
+})}
+function fillDemoCode(){return run(async()=>{
+  const result=await api<{code:string}>('/demo/inbox/'+encodeURIComponent(challenge.value))
+  code.value=result.code
 })}
 function verifyEmail(){return run(async()=>{
   const check=await api<{emailVerificationId:string}>(`/claim-email-verifications/${challenge.value}/verify`,{method:'POST',body:{code:code.value.trim()}})
@@ -166,11 +171,13 @@ function submit(){return run(async()=>{
           </form>
           <template v-if="owner&&draftClean">
             <section class="compact-form section-gap"><h2>Institutional email</h2>
+              <p v-if="demo" class="small muted">Use a fictional @example.test address. For Hu Ning, enter hu@example.test.</p>
               <form class="row" @submit.prevent="sendEmail">
                 <label class="field">Email address <input v-model="email" type="email" required :readonly="creating" @input="emailProof='';challenge=''" ></label>
                 <button :disabled="busy">Send code</button>
               </form>
               <form v-if="challenge" class="row" @submit.prevent="verifyEmail">
+                <button v-if="demo" type="button" :disabled="busy" @click="fillDemoCode">Fill demo code</button>
                 <label class="field">Verification code <input v-model="code" required maxlength="10" inputmode="numeric" autocomplete="one-time-code"></label>
                 <button :disabled="busy">Verify code</button>
               </form>

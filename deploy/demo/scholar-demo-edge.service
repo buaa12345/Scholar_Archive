@@ -1,0 +1,19 @@
+[Unit]
+Description=Scholar Archive IP HTTPS gateway
+Wants=scholar-demo-v1.service
+After=scholar-demo-v1.service network.target
+
+[Service]
+Type=forking
+PIDFile=/run/scholar-demo-edge.pid
+ExecStartPre=/data/scholar-demo-v1/bin/nginx/usr/sbin/nginx -t -q -p /data/scholar-demo-v1/edge/ -c /data/scholar-demo-v1/edge/nginx.conf
+ExecStart=/data/scholar-demo-v1/bin/nginx/usr/sbin/nginx -p /data/scholar-demo-v1/edge/ -c /data/scholar-demo-v1/edge/nginx.conf
+ExecReload=/data/scholar-demo-v1/bin/nginx/usr/sbin/nginx -p /data/scholar-demo-v1/edge/ -c /data/scholar-demo-v1/edge/nginx.conf -s reload
+ExecStop=/bin/kill -s QUIT $MAINPID
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

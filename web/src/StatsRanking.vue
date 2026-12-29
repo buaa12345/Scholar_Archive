@@ -16,7 +16,7 @@ function bucket(row:Rank){return row.fieldId?{fieldBucket:row.fieldId}:{institut
       <li v-for="row in list.list" :key="row.fieldId??row.institutionId">
         <div class="between">
           <RouterLink :to="{path:'/search',query:{...query,...bucket(row)}}">{{row.rank}}. {{referenceName(row)}}</RouterLink>
-          <strong>{{row.achievementCount}}</strong>
+          <strong>{{row.achievementCount.toLocaleString('en-US')}}</strong>
         </div>
         <details class="pad-top">
           <summary>Breakdown</summary>

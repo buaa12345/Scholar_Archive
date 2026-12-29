@@ -37,10 +37,11 @@ export function externalLink(url?:string|null){
 export function fieldChoices(tree:Reference[],depth=0):{value:string; label:string}[]{
   return tree.flatMap(field=>[{value:field.fieldId??'',label:'\u00a0\u00a0'.repeat(depth)+referenceName(field)},...fieldChoices(field.children??[],depth+1)])
 }
-export async function catalogOptions(signal?:AbortSignal){
+export async function catalogOptions(signal?:AbortSignal,workflow=false){
+  const demoCatalog=workflow&&import.meta.env.VITE_WORKFLOW_DEMO==='1'
   const [fields,institutions]=await Promise.all([
-    api<{list:Reference[]}>('/fields?includeChildren=true',{signal}),
-    api<Page<Reference>>('/institutions?pageSize=100',{signal}),
+    api<{list:Reference[]}>('/fields?includeChildren=true',{signal,demoCatalog}),
+    api<Page<Reference>>('/institutions?pageSize=100',{signal,demoCatalog}),
   ])
   return {fields:fieldChoices(fields.list),institutions:institutions.list}
 }

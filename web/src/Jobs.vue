@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch,onUnmounted} from 'vue'
 import {useRoute,useRouter,RouterLink} from 'vue-router'
-import {api,current,qs} from './api'
+import {api,current,qs,uid} from './api'
 import type {CrawlTaskPage,Diagnostic,Job,Page,Source} from './api'
 import AdminNav from './AdminNav.vue'
 import PageLinks from './PageLinks.vue'
@@ -27,7 +27,7 @@ const {write}=useMutation()
 watch(source,()=>{types.value=[...(chosenSource.value?.supportedTypes??[])];importFile.value=null;authorizedFile.value=false;staged.value=null})
 watch(showNew,async open=>{
   if(!open||fields.value.length)return
-  try{fields.value=(await catalogOptions()).fields}catch(e){error.value=e instanceof Error?e.message:'Unable to load fields.'}
+  try{fields.value=(await catalogOptions(undefined,true)).fields}catch(e){error.value=e instanceof Error?e.message:'Unable to load fields.'}
 })
 let timer:ReturnType<typeof setTimeout>|undefined
 let request=0
@@ -94,7 +94,7 @@ async function command(cmd:string){
   if(cmd==='stop'&&!confirm('Stop the worker at its next safe checkpoint?'))return
   if(cmd==='retry'&&(t.errorCode==='SOURCE_FORMAT'||t.errorCode==='SOURCE_HTTP')&&!confirm('Retry only after fixing the source response. Continue?'))return
   busy.value=true;error.value=''
-  try{await api('/admin/crawl-tasks/'+encodeURIComponent(t.taskId)+'/'+cmd,{method:'POST',idem:crypto.randomUUID(),body:{expectedVersion:t.version}})
+  try{await api('/admin/crawl-tasks/'+encodeURIComponent(t.taskId)+'/'+cmd,{method:'POST',idem:uid(),body:{expectedVersion:t.version}})
     notice.value='Command accepted.';await reload()
   }catch(e){error.value=e instanceof Error?e.message:'Command failed.';await reload()}
   finally{busy.value=false}
