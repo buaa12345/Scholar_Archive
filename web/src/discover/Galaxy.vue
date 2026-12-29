@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
+import {randomSource} from './atlasModel'
 import {referenceName,type RecordItem} from '../api'
 import {clean,fmt,mapLink,neighborhood,papers,text,useQuery} from './data'
 const route=useRoute(),router=useRouter()
 const id=computed(()=>text(route.query.id))
 const term=ref(''),selection=ref(''),cutoff=ref(2100)
 const labels:Record<string,string>={CONTENT_SIMILARITY:'Similar content',SHARED_CONTRIBUTORS:'Shared contributors',SHARED_FIELDS:'Shared fields'}
-const palette=['#126760','#963346','#a06b25','#4c6197','#774e86','#59733c']
+const palette=['#64c9ff','#ffbd76','#61e5c2','#fe99c4','#bb9eff','#e5db83']
 const field=(r:RecordItem)=>r.fields?.[0]?.name?referenceName(r.fields[0]):'Unclassified'
 const {data:choices,busy:looking,error:lookupError,retry:findAgain}=useQuery(
   ()=>text(route.query.q),signal=>papers(text(route.query.q),signal,{pageSize:8}))
@@ -36,26 +37,54 @@ const selected=computed(()=>rows.value.find(r=>r.achievementId===selection.value
 const fields=computed(()=>[...new Set([...(graph.value?[graph.value.center,...graph.value.items]:[])].map(field))])
 function color(r:RecordItem){
   const i=fields.value.indexOf(field(r))
-  return i>=0&&i<palette.length?palette[i]:'#72797d'
+  return i>=0&&i<palette.length?palette[i]:'#cfdeea'
 }
 const reasons=computed(()=>graph.value?.explanations?.find(x=>x.achievementId===selected.value?.achievementId)
   ?.reasons.map(x=>labels[x]).filter(Boolean).join(' · '))
-const radius=(r:RecordItem)=>5+Math.min(8,Math.log10(1+Math.max(0,r.citationCount??0))*2)
-const nodes=computed(()=>{
-  if(!graph.value)return []
-  const all=graph.value.items
-  const placed=all.map((r,i)=>{
-    const ring=i<8?0:i<24?1:2
-    const start=[0,8,24][ring]
-    const angle=(i-start)/Math.min(all.length-start,[8,16,26][ring])*Math.PI*2-1.3+ring*.22
-    const scale=all.length<=8?0.68:[.37,.67,.98][ring]
-    return {r,x:330+Math.cos(angle)*scale*282,y:215+Math.sin(angle)*scale*181}
+const citations=(r:RecordItem)=>r.citationCount??(typeof r.paper?.citationCount==='number'?r.paper.citationCount:null)
+const citationLabel=(r:RecordItem)=>{
+  const count=citations(r)
+  return count==null?'Citations unavailable':fmt(count)+(count===1?' citation':' citations')
+}
+// Lay out the complete neighborhood once. Changing the year only hides papers.
+const rings=computed(()=>{
+  const g=graph.value
+  if(!g)return []
+  const groups=fields.value.slice(0,palette.length+1).map(()=>[] as RecordItem[])
+  for(const r of [g.center,...g.items])groups[Math.min(fields.value.indexOf(field(r)),palette.length)].push(r)
+  const side=groups.length-1
+  const cols=side===1?1:2
+  const lines=Math.ceil(side/cols)
+  return groups.map((items,i)=>{
+    if(!i)return {items,x:side?172:330,y:215,radius:side?154:183}
+    const row=Math.floor((i-1)/cols)
+    const w=304/Math.min(cols,side-row*cols),h=408/lines
+    return {items,x:346+((i-1)%cols+.5)*w,y:11+(row+.5)*h,radius:Math.min(w,h)*.45}
   })
-  return [{r:graph.value.center,x:330,y:215},...placed.filter(n=>visible.value.includes(n.r))]
 })
+const layout=computed(()=>rings.value.flatMap(({items,x,y,radius})=>items.map((r,i)=>{
+  const angle=i*2.39996-3.1
+  const distance=items.length<=1?0:radius*.78*Math.sqrt(i/(items.length-1))
+  const size=5+Math.min(10,Math.log10(1+Math.max(0,citations(r)??0))*3)
+  const scale=Math.min(1,radius/(Math.sqrt(items.length)*32))
+  const dot=scale*(size+(r===graph.value?.center?9:0))
+  return {r,x:x+Math.cos(angle)*distance,y:y+Math.sin(angle)*distance,dot}
+})))
+const nodes=computed(()=>layout.value.filter(n=>rows.value.includes(n.r)))
+const rng=randomSource(2714)
+// These faint dust paths decorate the chart. Only the labelled stars are records.
+const dust=Array.from({length:3},()=>Array.from({length:400},()=>{
+  const r=Math.sqrt(rng())*48,a=r*.12+rng()*.72+Math.floor(rng()*3)*2.094
+  return 'M'+(Math.sin(a)*r).toFixed(1)+' '+(Math.cos(a)*r).toFixed(1)+'h.1'
+}).join(''))
+const sky=Array.from({length:760},()=>'M'+Math.floor(rng()*660)+' '+Math.floor(rng()*430)+'h.1').join('')
 const isCenter=computed(()=>selected.value?.achievementId===graph.value?.center.achievementId)
 </script>
 <template>
+  <RouterLink class="atlas-entry" :to="{path:'/discover/galaxy',query:{view:'atlas',id:id||undefined,sample:route.query.sample}}">
+    <svg viewBox="0 0 100 70" aria-hidden="true"><path v-for="(d,i) in dust" :key="i" :d="d" :stroke="palette[i]" fill="none" stroke-linecap="round" transform="translate(50 35) rotate(-15) scale(.83 .61)" /></svg>
+    <span>Field atlas</span> Explore simulated papers, patents, projects and awards →
+  </RouterLink>
   <form class="study-form" @submit.prevent="find">
     <label>Find a starting paper<input type="search" v-model="term" placeholder="Search by title, topic or DOI" maxlength="200" required></label>
     <button class="primary">Find papers</button>
@@ -74,22 +103,38 @@ const isCenter=computed(()=>selected.value?.achievementId===graph.value?.center.
     <div class="chart-box constellation">
       <div class="chart-top"><h2>Paper neighborhood</h2><span class="small muted">{{visible.length}} related {{visible.length===1?'paper':'papers'}}</span></div>
       <svg viewBox="0 0 660 430" role="group" aria-label="Paper similarity map">
-        <ellipse v-for="n in [.37,.67,.98]" :key="n" cx="330" cy="215" :rx="282*n" :ry="181*n" fill="none" stroke="#d5d8cc" stroke-dasharray="3 5"/>
-        <line v-for="n in nodes.slice(1)" :key="'line'+n.r.achievementId" x1="330" y1="215" :x2="n.x" :y2="n.y"
-          :stroke="selected===n.r?color(n.r):'#c0ccc6'" :stroke-width="selected===n.r?2:1"/>
+        <defs>
+          <radialGradient id="node-halo">
+            <stop stop-color="white" stop-opacity=".65"/>
+            <stop offset=".28" stop-color="currentColor" stop-opacity=".28"/>
+            <stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+          </radialGradient>
+          <g id="paper-dust" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path v-for="(d,i) in dust" :key="i" :d="d" :stroke-width=".45+i*.45" :opacity=".3+i*.2"/>
+          </g>
+        </defs>
+        <path :d="sky" fill="none" stroke="#aabdea" stroke-linecap="round" opacity=".52"/>
+        <circle v-for="(ring,i) in rings" :key="i" :cx="ring.x" :cy="ring.y" :r="ring.radius"
+          fill="none" :stroke="color(ring.items[0])" opacity=".6" stroke-dasharray="4 5"/>
+        <line v-for="n in nodes.slice(1)" :key="'line'+n.r.achievementId" :x1="nodes[0].x" :y1="nodes[0].y" :x2="n.x" :y2="n.y"
+          :stroke="selected===n.r?color(n.r):'#557394'" :stroke-width="selected===n.r?2:1"/>
         <g v-for="(n,i) in nodes" :key="n.r.achievementId" :transform="'translate('+n.x+' '+n.y+')'"
            role="button" tabindex="0" :aria-pressed="selected===n.r" :aria-label="n.r.title"
            @click="selection=n.r.achievementId" @keydown.enter.prevent="selection=n.r.achievementId" @keydown.space.prevent="selection=n.r.achievementId">
           <title>{{n.r.title}} · {{n.r.year||'Undated'}}</title>
-          <circle r="18" fill="transparent"/>
-          <circle class="selection-ring" :r="radius(n.r)+6" fill="none" :stroke="color(n.r)" stroke-width="2"/>
-          <circle :r="radius(n.r)" :fill="color(n.r)" stroke="white" stroke-width="1.5"/>
-          <circle v-if="!i" :r="radius(n.r)+3" fill="none" :stroke="color(n.r)" stroke-width="1.4"/>
-          <text v-if="!i||nodes.length<=9" text-anchor="middle" :y="radius(n.r)+23">{{i?n.r.year||'Undated':'Center'}}</text>
+          <g :style="{color:color(n.r)}" pointer-events="none">
+            <circle :r="n.dot*5" fill="url(#node-halo)"/>
+            <use v-if="nodes.length<12" href="#paper-dust" :transform="'rotate('+i*74+') scale('+n.dot*.09+')'"/>
+            <circle class="selection-ring" :r="n.dot+8" fill="none" stroke="currentColor" stroke-width="2"/>
+            <circle :r="n.dot" fill="currentColor" stroke="#f5fbff" stroke-width="1.2"/>
+            <circle :r="n.dot*.46" fill="white"/>
+          </g>
+          <circle :r="Math.max(n.dot+8,16)" fill="transparent"/>
+          <text v-if="!i||nodes.length<=8" text-anchor="middle" :y="n.dot+26">{{i?n.r.year||'Undated':'Center'}}</text>
         </g>
       </svg>
       <div class="map-legend"><span v-for="(f,i) in fields.slice(0,6)" :key="f"><i :style="{background:palette[i]}"></i>{{f}}</span>
-        <span v-if="fields.length>6"><i style="background:#72797d"></i>Other fields</span>
+        <span v-if="fields.length>6"><i style="background:#cfdeea"></i>Other fields</span>
       </div>
       <label class="year-cut" v-if="first<last">Related papers through {{cutoff}}
         <input type="range" :min="first" :max="last" v-model.number="cutoff" aria-label="Related papers through year">
@@ -104,7 +149,7 @@ const isCenter=computed(()=>selected.value?.achievementId===graph.value?.center.
       <div aria-live="polite">
         <p class="kicker">{{isCenter?'Center paper':'Selected paper'}}</p>
         <h2>{{selected.title}}</h2>
-        <p class="small muted">{{selected.year||'Undated'}} · {{selected.citationCount!=null?fmt(selected.citationCount)+(selected.citationCount===1?' citation':' citations'):'Citations unavailable'}}{{selected.isSimulated?' · Simulated':''}}</p>
+        <p class="small muted">{{selected.year||'Undated'}} · {{citationLabel(selected)}}{{selected.isSimulated?' · Simulated':''}}</p>
         <p>{{field(selected)}}</p>
         <p v-if="!isCenter&&reasons" class="small">{{reasons}}</p>
       </div>
@@ -113,5 +158,5 @@ const isCenter=computed(()=>selected.value?.achievementId===graph.value?.center.
       <p v-if="!graph.items.length" class="small muted">No related papers were found. Try another starting paper.</p>
     </aside>
   </section>
-  <p v-if="graph" class="small muted method">Lines show similarities in content or metadata. The map samples related papers. Node size reflects current citations where available. Colors indicate the first listed field. The year filter keeps the center paper fixed. Undated neighbors appear at the latest year.</p>
+  <p v-if="graph" class="small muted method">Lines show similarities in content or metadata. The map samples related papers. The center is enlarged. Other stars scale with reported citations. Colors and dashed circles group the first listed fields. The year filter keeps the center paper fixed. Undated neighbors appear at the latest year.</p>
 </template>

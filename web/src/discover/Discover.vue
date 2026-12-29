@@ -4,6 +4,7 @@ import {useRoute} from 'vue-router'
 import Explore from './Explore.vue'
 import Gaps from './Gaps.vue'
 import Galaxy from './Galaxy.vue'
+import FieldAtlas from './FieldAtlas.vue'
 import './discover.css'
 const route=useRoute()
 const tabs=[
@@ -17,9 +18,12 @@ const tabs=[
     intro:'Start with one paper and follow connections through related work.'},
 ]
 const active=computed(()=>tabs.find(t=>t.id===route.params.tool)??tabs[0])
+const atlas=computed(()=>active.value.id==='galaxy'&&(route.query.view==='atlas'||
+  (!route.query.id&&!route.query.q&&route.query.view!=='papers')))
 </script>
 <template>
-  <div class="wrap study">
+  <FieldAtlas v-if="atlas"/>
+  <div v-else class="wrap study">
     <header class="study-head">
       <div class="kicker">Discover</div>
       <h1>{{active.title}}</h1>

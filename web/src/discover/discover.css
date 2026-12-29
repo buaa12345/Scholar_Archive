@@ -68,17 +68,19 @@
 .share-meter i { display:block; background:#93acaa; height:100%; }
 .share-lines>div+div .share-meter i { background:var(--blue); }
 .galaxy-grid { margin-top:26px; }
-.constellation { background:radial-gradient(#869f9a32 .8px, transparent 1px) 0 0 / 18px 18px,#fbfcfa; }
+.constellation { background:radial-gradient(ellipse at 47% 57%,#122950,#070e1d 68%); color:#c5d9f2; }
+.constellation .chart-top h2,.constellation .muted,.study .constellation .year-cut { color:inherit; }
+.constellation .year-cut input[type=range] { accent-color:#78d3fd; }
 .constellation svg { display:block; width:100%; max-height:490px; }
-.constellation g { cursor:pointer; }
-.constellation text { font-size:13px; fill:var(--ink); paint-order:stroke; stroke:white; stroke-width:4px; }
+.constellation g[role=button] { cursor:pointer; outline:none; }
+.constellation text { font-size:15px; font-weight:600; fill:white; paint-order:stroke; stroke:#070e1d; stroke-width:4px; }
 .selection-ring { opacity:0; }
 .constellation g:is(:hover,:focus,[aria-pressed=true]) .selection-ring { opacity:1; }
 .map-legend { gap:6px 14px; font-size:12px; }
 .map-legend i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; }
 .map-notes select { width:100%; min-width:0; font-size:14px; }
 .map-notes .kicker { margin:24px 0 9px; color:var(--red); }
-.study .year-cut { border-top:1px solid var(--line); padding-top:15px; margin-top:18px; }
+.study .year-cut { border-top:1px solid #35445e; padding-top:15px; margin-top:18px; }
 .year-cut input[type=range] { margin:0; }
 @media(max-width:900px){
   .study-head .atlas { width:31%; }
@@ -101,5 +103,5 @@
   .share-lines>div { gap:6px; grid-template-columns:75px auto minmax(12px,1fr) 64px; font-size:12px; }
   .year-bars { height:132px; }
   .constellation { padding:14px; }
-  .constellation g:focus { outline:2px solid var(--red); }
+  .constellation text { font-size:21px; }
 }
