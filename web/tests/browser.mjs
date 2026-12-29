@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import {discover} from './discover.mjs'
+import './atlas.mjs'
 
 // Only the disposable test runner supplies the origin. Never log in to an existing deployment.
 const origin=process.env.ASAP_CI_SITE

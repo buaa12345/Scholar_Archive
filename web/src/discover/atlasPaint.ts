@@ -1,4 +1,4 @@
-import {kinds,randomSource,type Field,type Point,type Star} from './atlasModel'
+import {kinds,type Field,type Point,type Star} from './atlasModel'
 
 export interface Region extends Point {field:Field; radius:number; stars:Star[]}
 export interface Camera extends Point {zoom:number}
@@ -42,25 +42,47 @@ function glow(ctx:Ctx,x:number,y:number,r:number,color:string) {
 }
 
 // Reusable point sprites avoid rebuilding thousands of gradients on zoom.
-function sprite(color:string) {
+function sprite({color,type}:typeof kinds[number]) {
   const tile=document.createElement('canvas')
   tile.width=tile.height=48
   const ctx=tile.getContext('2d')!
   glow(ctx,24,24,24,color+'28')
   glow(ctx,24,24,11,color+'60')
   ctx.beginPath()
-  ctx.arc(24,24,5,0,tau)
+  if(type==='PAPER')ctx.arc(24,24,5.5,0,tau)
+  else if(type==='PROJECT')ctx.rect(18.5,18.5,11,11)
+  else if(type==='PATENT'){
+    ctx.moveTo(24,16);ctx.lineTo(32,24);ctx.lineTo(24,32);ctx.lineTo(16,24)
+  }else{
+    ctx.moveTo(24,13);ctx.lineTo(27,21);ctx.lineTo(35,24);ctx.lineTo(27,27)
+    ctx.lineTo(24,35);ctx.lineTo(21,27);ctx.lineTo(13,24);ctx.lineTo(21,21)
+  }
+  ctx.closePath()
   ctx.fillStyle=color
   ctx.fill()
-  ctx.fillStyle='#ffffffbb'
-  ctx.fillRect(22,22,4,4)
+  ctx.strokeStyle='#ffffff7a'
+  ctx.lineWidth=.85
+  ctx.stroke()
   return tile
 }
 
 export function painter(canvas:HTMLCanvasElement) {
   const ctx=canvas.getContext('2d',{alpha:false})!
-  const sprites=kinds.map(k=>sprite(k.color))
+  const sprites=kinds.map(sprite)
   const sky=document.createElement('canvas')
+  // A dim, monochrome backdrop is clipped out of every data region.
+  // It never enters the node collection, picking, evidence or counts.
+  const tile=document.createElement('canvas')
+  tile.width=tile.height=512
+  const dust=tile.getContext('2d')!
+  let seed=981
+  const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)|0;return (seed>>>0)/4294967296}
+  for(let i=0;i<520;i++){
+    const size=.45+rand()*.65
+    dust.fillStyle='rgba(181,194,206,'+(.13+rand()*.34)+')'
+    dust.fillRect(rand()*512,rand()*512,size,size)
+  }
+  const background=ctx.createPattern(tile,'repeat')!
   let width=0,height=0
   function resize(w:number,h:number) {
     width=w; height=h
@@ -75,17 +97,55 @@ export function painter(canvas:HTMLCanvasElement) {
     glow(bg,w*.49,h*.52,w*.58,'#12346550')
     glow(bg,w*.18,h*.64,w*.35,'#083e472e')
     glow(bg,w*.88,h*.2,w*.3,'#54245921')
-    const rng=randomSource(539)
-    for(let i=0;i<Math.min(12000,w*h/240);i++){
-      bg.globalAlpha=.1+.56*rng()
-      const s=.4+Math.pow(rng(),4)*1.25
-      bg.fillStyle=i%7?'#aecaf2':'#efd9ac'
-      bg.fillRect(rng()*w,rng()*h,s,s)
-    }
   }
-  function paint(regions:Region[], zoom:number, selected?:Star,labels=true) {
+  function paint(regions:Region[], zoom:number, selected?:Star,labels=true,demo=false) {
     ctx.drawImage(sky,0,0,width,height)
-    const magnification=Math.pow(zoom,.48)*(width<650 ? .72 : 1)
+    ctx.beginPath()
+    ctx.rect(0,0,width,height)
+    for(const r of regions){
+      ctx.moveTo(r.x+r.radius,r.y)
+      ctx.arc(r.x,r.y,r.radius,0,tau)
+    }
+    ctx.fillStyle=background
+    ctx.fill('evenodd')
+    const magnification=Math.pow(zoom,.46)*(width<650 ? .7 : 1)
+    const points=new Map<Star,Point>()
+    for(const r of regions)for(const s of r.stars){
+      points.set(s,{x:r.x+s.x*r.radius,y:r.y+s.y*r.radius})
+    }
+    // Every segment ends on a visible record. Never draw placeholder stars,
+    // and never project a connection whose other endpoint is filtered out.
+    const sparse=points.size<=180
+    const segment=(a:Point,b:Point)=>{
+      ctx.moveTo(a.x,a.y)
+      ctx.lineTo(b.x,b.y)
+    }
+    ctx.beginPath()
+    const bridges:Point[][]=[]
+    for(const [s,a] of points)for(const {other} of s.links){
+      const b=points.get(other)
+      if(!b||s.id>=other.id)continue
+      if(other.area!==s.area)bridges.push([a,b])
+      else segment(a,b)
+    }
+    ctx.strokeStyle=sparse?'#65a8ec83':'#5ba6ff29'
+    ctx.lineWidth=sparse?1.4:.65
+    ctx.stroke()
+    ctx.beginPath()
+    for(const [a,b] of bridges)segment(a,b)
+    ctx.strokeStyle=sparse?'#5ce5ceaa':'#68c4d32b'
+    ctx.lineWidth=sparse?1.8:.85
+    ctx.stroke()
+    if(selected&&points.has(selected)){
+      ctx.beginPath()
+      for(const {other} of selected.links){
+        if(points.has(other))segment(points.get(selected)!,points.get(other)!)
+      }
+      ctx.strokeStyle='#cef9ff'
+      ctx.lineWidth=1.8
+      ctx.stroke()
+    }
+    const size=(s:Star)=>Math.min(20,(demo ? .19+s.size**1.6*.10:(3+s.size*1.8)*Math.min(1,Math.sqrt(32/points.size)))*magnification)
     for(const {x,y,radius,field,stars} of regions) {
       if(!stars.length||x+radius<0||x-radius>width||y+radius<0||y-radius>height)continue
       ctx.lineWidth=1
@@ -95,42 +155,38 @@ export function painter(canvas:HTMLCanvasElement) {
       ctx.arc(x,y,radius,0,tau)
       ctx.stroke()
       ctx.setLineDash([])
-      if(stars.length>100){
-        const cluster=stars[0].cluster
-        const grouped=stars.every(s=>s.cluster===cluster)
-        const px=x+(grouped?cluster.x*radius:0),py=y+(grouped?cluster.y*radius:0)
-        const size=grouped?cluster.radius*radius:radius
-        const tint=kinds[stars[0].kind].color
-        glow(ctx,px,py,size*.77,tint+'16')
-        glow(ctx,px,py,size*.17,tint+'39')
-      }
-      ctx.globalAlpha=.87
+      ctx.globalAlpha=.98
       for(const star of stars){
         const px=x+star.x*radius, py=y+star.y*radius
-        const r=star.size*magnification
+        const r=size(star)
         if(px<-20||py<-20||px>width+20||py>height+20)continue
-        if(r<.97){
-          ctx.fillStyle=kinds[star.kind].color
-          ctx.fillRect(px-r*.8,py-r*.8,r*1.6,r*1.6)
-        }else{
-          ctx.drawImage(sprites[star.kind],px-r*4,py-r*4,r*8,r*8)
-          if(star.size>2.28){
-            ctx.fillStyle='#f5fbffae'
-            ctx.fillRect(px-.4,py-r*2.6,.8,r*5.2)
-            ctx.fillRect(px-r*2.6,py-.4,r*5.2,.8)
-          }
-        }
+        ctx.drawImage(sprites[star.kind],px-r*4,py-r*4,r*8,r*8)
       }
       ctx.globalAlpha=1
+      if(!demo&&labels&&points.size<=9){
+        ctx.font='500 13px "Segoe UI",sans-serif'
+        ctx.strokeStyle='#050913'
+        ctx.lineWidth=4
+        ctx.textAlign='center'
+        ctx.fillStyle='#e1efff'
+        for(const s of stars){
+          const p=points.get(s)!
+          const title=s.title.length>36?s.title.slice(0,34)+'…':s.title
+          const w=ctx.measureText(title).width/2+5
+          const u=Math.min(width-w,Math.max(w,p.x)),v=p.y+size(s)+19
+          ctx.strokeText(title,u,v)
+          ctx.fillText(title,u,v)
+        }
+      }
       if(selected&&stars.includes(selected)){
         const s=selected
         ctx.beginPath()
-        ctx.arc(x+s.x*radius,y+s.y*radius,Math.max(7,s.size*magnification+4),0,tau)
+        ctx.arc(x+s.x*radius,y+s.y*radius,Math.max(7,size(s)+4),0,tau)
         ctx.strokeStyle='#fff'
         ctx.lineWidth=1.4
         ctx.stroke()
       }
-      if(labels&&(radius>188||(radius>135&&regions.length===1))){
+      if(demo&&labels&&(radius>188||(radius>135&&regions.length===1))){
         ctx.font='500 12px "Segoe UI",sans-serif'
         ctx.textAlign='center'
         ctx.strokeStyle='#050913'

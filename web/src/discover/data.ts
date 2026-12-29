@@ -36,14 +36,14 @@ export async function timeline(q:string,signal:AbortSignal):Promise<Timeline>{
   return {byYear:[...counts].sort(([a],[b])=>a-b).map(([year,count])=>({year,count})),
     total:page.total,sample:page.total>page.list.length?page.list.length:undefined,asOf:page.dataUpdatedAt??undefined}
 }
-export async function neighborhood(id:string,signal:AbortSignal,simulated=false):Promise<Graph>{
+export async function neighborhood(id:string,signal:AbortSignal,simulated=false,allTypes=false):Promise<Graph>{
   const options={signal,public:true}
   if(full&&!simulated)return api<Graph>('/discovery/galaxy'+qs({id}),options)
   const path='/achievements/'+encodeURIComponent(id)
   const center=await api<RecordItem>(path,options)
   if(center.type!=='PAPER')throw Error('Choose a paper to start a map.')
   const related=await api<Omit<Graph,'center'>>(path+'/related?limit=20',options)
-  return {...related,center,items:related.items.filter(x=>x.type==='PAPER'&&x.achievementId!==id)}
+  return {...related,center,items:related.items.filter(x=>(allTypes||x.type==='PAPER')&&x.achievementId!==id)}
 }
 export const mapLink=(r:RecordItem)=>galaxyLink(r.achievementId)+(full&&r.isSimulated?'&sample=1':'')
 
