@@ -322,20 +322,21 @@ final class Governance {
             decision.isBlank()&&previous!=null&&Boolean.FALSE.equals(previous.get("preferred")));
         Records.Published saved;
         if(linked)saved=new Records.Published(before,false);
-        else{
-            D effective=before==null?input:Records.mergePatch(input,before.o("_overrides"));
+        else try{
+            D overrides=before==null?d():before.o("_overrides");
+            if(input.s("type").equals("PAPER"))overrides=Records.paperYearPatch(overrides);
+            D effective=Records.mergePatch(input,overrides);
             if(decision.equals("CORRECT")){
                 D fixed=d();
                 correction.forEach((key,value)->{
                     if(input.containsKey(key))fixed.put(key,value instanceof Map<?,?>?
                         input.o(key).select(obj(value).keySet().toArray(String[]::new)):input.get(key));
                 });
-                effective=Records.mergePatch(effective,fixed);
+                effective=Records.mergePatch(effective,input.s("type").equals("PAPER")?Records.paperYearPatch(fixed):fixed);
             }
-            try{saved=records.publishGoverned(effective.with("_analyticsSourceId",sourceId,"_analyticsSourceRule",RULE),
-                before==null?null:existing,actor);}
-            catch(ApiError e){if(e.status()>=500)throw e;return issue("VALIDATION",e.getMessage(),List.of());}
-        }
+            saved=records.publishGoverned(effective.with("_analyticsSourceId",sourceId,"_analyticsSourceRule",RULE),
+                before==null?null:existing,actor);
+        }catch(ApiError e){if(e.status()>=500)throw e;return issue("VALIDATION",e.getMessage(),List.of());}
         String id=saved.record().s("achievementId");
         register(saved.record());
         String action=before==null?"INSERTED":linked?"LINKED":saved.changed()?"UPDATED":"UNCHANGED";

@@ -105,7 +105,7 @@ try{
     await owner.getByLabel('Record type',{exact:true}).selectOption('PROJECT')
     await owner.getByLabel('Record type',{exact:true}).selectOption('PAPER')
     await owner.getByLabel('Title',{exact:true}).fill('Browser change request')
-    await owner.getByLabel('Record year').fill('2022')
+    assert.equal(await owner.getByLabel('Record year').count(),0)
     await owner.getByLabel('Journal or conference').fill('Synthetic conference')
     await owner.getByLabel('Publication year').fill('2022')
     await owner.getByLabel('Keywords').fill('testing, browser')

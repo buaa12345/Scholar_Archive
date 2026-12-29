@@ -117,6 +117,44 @@ final class SqlCatalog {
             p.executeBatch();
         }
     }
+    // Process each work only once even if the same scholar has multiple contributor roles.
+    static D profile(Connection c,String scholar,List<String> hidden,D q,boolean countsOnly)throws SQLException{
+        String from=" FROM (SELECT DISTINCT work_id FROM asap_work_author WHERE scholar_id=?) a "+
+            "JOIN asap_work w ON w.work_id=a.work_id WHERE w.visible=1";
+        var params=new ArrayList<Object>();
+        params.add(scholar);
+        if(!hidden.isEmpty()){
+            from+=" AND w.work_id NOT IN ("+String.join(",",Collections.nCopies(hidden.size(),"?"))+")";
+            params.addAll(hidden);
+        }
+        List<String> types=q.ids("types");
+        if(!types.isEmpty()){
+            from+=" AND w.kind IN ("+String.join(",",Collections.nCopies(types.size(),"?"))+")";
+            params.addAll(types);
+        }
+        if(q.n("yearFrom")>0){from+=" AND w.work_year>=?";params.add(q.n("yearFrom"));}
+        if(q.n("yearTo")>0){from+=" AND w.work_year BETWEEN 1 AND ?";params.add(q.n("yearTo"));}
+        D counts=d();
+        for(String type:Records.TYPE_ORDER)counts.put(type,0L);
+        long total=0;
+        try(var p=c.prepareStatement("SELECT w.kind,COUNT(*)"+from+" GROUP BY w.kind")){
+            bind(p,params);
+            try(var rows=p.executeQuery()){
+                while(rows.next()){counts.put(rows.getString(1),rows.getLong(2));total+=rows.getLong(2);}
+            }
+        }
+        if(countsOnly)return counts.with("total",total);
+        long page=Math.max(1,q.n("page")),size=q.containsKey("pageSize")?q.n("pageSize"):20;
+        var result=d("list",List.of(),"total",total,"page",page,"pageSize",size);
+        if(total==0||page-1>(total-1)/size)return result;
+        String order=q.s("sort").equals("citations_desc")?"citations":"work_year";
+        params.add(size);params.add((page-1)*size);
+        var works=docs(c,"SELECT d.payload FROM (SELECT w.work_id,w."+order+" AS sort_value"+from+
+            " ORDER BY sort_value DESC,w.work_id LIMIT ? OFFSET ?) page_rows "+
+            "JOIN asap_document d ON d.bucket='achievements' AND d.id=page_rows.work_id "+
+            "ORDER BY page_rows.sort_value DESC,page_rows.work_id",params.toArray());
+        return result.with("list",works.stream().map(Records::summary).toList());
+    }
     private static String refMatch(String kind){
         return "EXISTS (SELECT 1 FROM asap_scholar_"+kind+" l JOIN asap_reference r ON r.category='"+kind+
             "s' AND r.ref_id=l."+kind+"_id WHERE l.scholar_id=s.scholar_id AND LOCATE(?,BINARY r.search_text)>0)";

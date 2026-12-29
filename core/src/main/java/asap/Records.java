@@ -103,17 +103,56 @@ public final class Records {
         }return list;
     }
     public record Published(D record,boolean changed){}
-    Published publish(D input,String target,String actor,String sourceId,String externalId) {
-        return publish(input,target,actor,sourceId,externalId,false);
+    // Resolve the submitted fields before merging, so an old top-level year cannot mask a correction.
+    static D paperYearPatch(D patch){
+        D paper=patch.o("paper");
+        Object top=patch.get("year"),nested=paper.get("publicationYear");
+        if(top==null&&nested==null)return patch;
+        long year=top!=null?patch.n("year"):paper.n("publicationYear");
+        if(year<1000||year>2100||!sameYear(top,year)||!sameYear(nested,year))
+            throw ApiError.of(40002,"Use the same whole year from 1000 to 2100 for the record and publication.");
+        return patch.with("year",year,"paper",paper.with("publicationYear",year));
+    }
+    private static boolean sameYear(Object value,long year){
+        return value==null||value instanceof Number n&&n.doubleValue()==year;
+    }
+    static long publicationYear(D row,D typed){
+        long year=year(row);
+        if(year>0)return year;
+        String stamp=typed.s("awardDate",typed.s("startDate",typed.s("applicationDate","")));
+        return stamp.matches("\\d{4}.*")?Long.parseLong(stamp.substring(0,4)):year;
+    }
+    // Only an explicit correction can select an existing ID. Weak matches require a review
+    // tied to the same candidate versions when the asynchronous publisher runs.
+    String reviewMatches(D row,String target){
+        String strong=Governance.strong(row);
+        var possible=new TreeMap<String,Long>();
+        for(D other:store.publicationCandidates(row)){
+            if(other.s("achievementId").equals(target))continue;
+            String found=Governance.strong(other);
+            if(!strong.isBlank()&&!found.isBlank()){
+                if(strong.equals(found))throw ApiError.conflict("This identifier is already registered. Request a correction instead.");
+                continue;
+            }
+            if(target==null&&year(other)==year(row)&&lower(other.s("title")).equals(lower(row.s("title")))){
+                if(!visible(other))throw ApiError.conflict("This record requires catalog review before publication.");
+                possible.put(other.s("achievementId"),other.n("version"));
+            }
+        }
+        return possible.isEmpty()?"":signature(possible);
+    }
+    Published publishReviewed(D input,String target,String actor,String reviewedMatches) {
+        return publish(input,target,actor,reviewedMatches,false);
     }
     Published publishGoverned(D input,String target,String actor) {
-        return publish(input,target,actor,null,"",true);
+        return publish(input,target,actor,"",true);
     }
-    private Published publish(D input,String target,String actor,String sourceId,String externalId,boolean governed) {
+    private Published publish(D patch,String target,String actor,String reviewedMatches,boolean governed) {
         return store.tx(()->{
             D before=target==null?null:achievement(target);
-            String kind=input.s("type",before==null?"":before.s("type"));if(!TYPES.contains(kind))throw ApiError.of(40002,"Record type is invalid.");
+            String kind=patch.s("type",before==null?"":before.s("type"));if(!TYPES.contains(kind))throw ApiError.of(40002,"Record type is invalid.");
             if(before!=null&&!kind.equals(before.s("type")))throw ApiError.of(40002,"Record type cannot change.");
+            D input=kind.equals("PAPER")?paperYearPatch(patch):patch;
             D merged=before==null?new D(input):before.with();merged.putAll(input);
             String title=clean(merged.s("title"),700);if(title.isBlank())throw ApiError.of(40002,"A title is required.");
             String subtype=kind.toLowerCase(Locale.ROOT);D typed=merged.o(subtype);
@@ -138,28 +177,14 @@ public final class Records {
                     "contributorRole",role,"correspondingAuthor",kind.equals("PAPER")&&item.b("correspondingAuthor")));
                 seq++;
             }
-            long year=year(merged);
-            if(year<=0){
-                String stamp=typed.s("awardDate",typed.s("startDate",typed.s("applicationDate","")));
-                if(stamp.matches("\\d{4}.*"))year=Long.parseLong(stamp.substring(0,4));
-            }
+            long year=publicationYear(merged,typed);
             if(year!=0&&(year<1000||year>2100))throw ApiError.of(40002,"Invalid publication year.");
             if(authors.isEmpty())throw ApiError.of(40002,"At least one author is required.");
             String doi=lower(typed.s("doi")).replaceFirst("^https?://(dx\\.)?doi\\.org/","");
             String natural=!doi.isBlank()?"doi:"+doi:kind+":"+lower(typed.s("patentNumber",typed.s("projectNumber","")));
             if(natural.endsWith(":"))natural=kind+":"+lower(title)+"|"+year+"|"+lower(authors.get(0).s("name"));
             String dedup=sha(natural);
-            D existing=before;
-            if(existing==null&&sourceId!=null&&!externalId.isBlank()){
-                D mark=store.find("sourceIdentity",sha(sourceId+"|"+externalId));
-                if(mark!=null)existing=store.find("achievements",mark.s("achievementId"));
-            }
-            if(existing==null&&!governed){
-                existing=store.duplicate(dedup,kind,lower(title),year);
-            }
-            if(existing!=null&&!visible(existing))throw ApiError.conflict("An unpublished record cannot be restored by harvesting or a normal change.");
-            if(existing!=null&&!existing.s("type").equals(kind))throw ApiError.conflict("A source record cannot change its achievement type.");
-            String key=existing==null?id("A-"):existing.s("achievementId");
+            String key=before==null?id("A-"):before.s("achievementId");
             D src=merged.o("source");D cleanedSource=d("name",clean(src.s("name","Researcher submission"),100),
                 "recordUrl",https(src.s("recordUrl")),"collectedAt",src.s("collectedAt",time()));
             Object inst=merged.containsKey("institutionIds")?merged.get("institutionIds"):merged.get("institutions");
@@ -167,19 +192,21 @@ public final class Records {
             D result=d("achievementId",key,"type",kind,"title",title,"year",year==0?null:year,
                 "abstractText",clean(merged.s("abstractText"),10000),"authors",authors,"institutions",refs("institutions","institutionId",inst),
                 "fields",refs("fields","fieldId",fld),subtype,typed,"source",cleanedSource,"visibility","PUBLIC","_dedup",dedup,
-                "version",existing==null?1:existing.n("version")+1,"updatedAt",time());
-            if(governed||existing!=null&&existing.containsKey("isSimulated"))result.put("isSimulated",merged.b("isSimulated"));
-            if(existing!=null&&existing.containsKey("_overrides"))result.put("_overrides",existing.get("_overrides"));
+                "version",before==null?1:before.n("version")+1,"updatedAt",time());
+            if(governed||before!=null&&before.containsKey("isSimulated"))result.put("isSimulated",merged.b("isSimulated"));
+            if(!governed&&!reviewMatches(result,target).equals(reviewedMatches))
+                throw ApiError.conflict("The matching records changed. Resubmit for duplicate review.");
+            if(before!=null&&before.containsKey("_overrides"))result.put("_overrides",before.get("_overrides"));
             if(merged.containsKey("datePrecision"))result.put("datePrecision",merged.get("datePrecision"));
             var stableKeys=new String[]{"type","title","year","abstractText","authors","institutions","fields",subtype};
-            boolean changed=existing==null||!signature(existing.select(stableKeys)).equals(signature(result.select(stableKeys)))||
-                before!=null&&input.containsKey("source")&&!Objects.equals(before.o("source").select("name","recordUrl"),cleanedSource.select("name","recordUrl"))||
-                existing!=null&&!Objects.equals(existing.get("datePrecision"),result.get("datePrecision"));
+            boolean changed=before==null||!signature(before.select(stableKeys)).equals(signature(result.select(stableKeys)))||
+                input.containsKey("source")&&!Objects.equals(before.o("source").select("name","recordUrl"),cleanedSource.select("name","recordUrl"))||
+                !Objects.equals(before.get("datePrecision"),result.get("datePrecision"));
             if(changed){
                 for(String keyName:List.of("_analyticsSourceId","_analyticsSourceRule"))
                     if(merged.containsKey(keyName))result.put(keyName,merged.get(keyName));
-                if(existing!=null&&existing.rows("fields").equals(result.rows("fields"))){
-                    if(existing.containsKey("_classificationVersion"))result.put("_classificationVersion",existing.get("_classificationVersion"));
+                if(before!=null&&before.rows("fields").equals(result.rows("fields"))){
+                    if(before.containsKey("_classificationVersion"))result.put("_classificationVersion",before.get("_classificationVersion"));
                 }else{
                     result.put("_classificationVersion",store.taxonomy());
                 }
@@ -190,8 +217,7 @@ public final class Records {
                 String event=key+":"+result.n("version");
                 store.save("indexEvents",event,d("eventId",event,"achievementId",key,"version",result.n("version"),"createdAt",time()));
             }
-            if(sourceId!=null&&!externalId.isBlank())store.save("sourceIdentity",sha(sourceId+"|"+externalId),d("achievementId",key));
-            return new Published(changed?result:existing,changed);
+            return new Published(changed?result:before,changed);
         });
     }
     static D mergePatch(D prior,D patch){
@@ -205,6 +231,10 @@ public final class Records {
         changed.forEach((key,val)->{
             if(current.containsKey(key))applied.put(key,val instanceof Map<?,?>?current.o(key).select(obj(val).keySet().toArray(String[]::new)):current.get(key));
         });
+        if(current.s("type").equals("PAPER")&&(changed.containsKey("year")||changed.o("paper").containsKey("publicationYear"))){
+            applied.put("year",current.get("year"));
+            applied.put("paper",applied.o("paper").with("publicationYear",current.get("year")));
+        }
         store.save("achievements",id,current.with("_overrides",mergePatch(current.o("_overrides"),applied)));
     }
     static D page(List<?> rows,D q){

@@ -46,6 +46,18 @@ $roles=[ordered]@{online=4331;search=4332;'crawl-control'=4333;'crawl-executor'=
 foreach($role in @($roles.Keys)){$roles[$role]+=$PortOffset}
 if($BackendOnly){if($Test){throw 'The smoke test needs the Java gateway.'};$roles.Remove('gateway')}
 $java=(Get-Command java.exe -ErrorAction Stop).Source
+# Oracle's javapath launcher can leave a child JVM behind when only the launcher is stopped.
+$homeLine=& $java -XshowSettings:properties -version 2>&1 | Select-String '^\s*java\.home\s*=\s*(.+)$'
+if($homeLine){
+  $directJava=Join-Path $homeLine.Matches[0].Groups[1].Value.Trim() 'bin/java.exe'
+  if(Test-Path -LiteralPath $directJava){$java=$directJava}
+}
+foreach($port in $roles.Values){
+  $probe=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,$port)
+  try{$probe.ExclusiveAddressUse=$true; $probe.Start()}
+  catch{throw "Cannot bind 127.0.0.1:$port. Choose a different -PortOffset."}
+  finally{$probe.Stop()}
+}
 $children=@()
 try{
   foreach($pair in $roles.GetEnumerator()){
@@ -94,5 +106,11 @@ try{
     }
   }
 }finally{
-  foreach($p in $children){if(!$p.HasExited){try{$p.Kill();$p.WaitForExit(5000)|Out-Null}catch{}}}
+  foreach($p in $children){
+    if($p.HasExited){continue}
+    try{
+      if($PSVersionTable.PSVersion.Major -ge 7){$p.Kill($true)}else{$p.Kill()}
+      if(!$p.WaitForExit(5000)){Write-Warning "Java PID $($p.Id) did not stop in time."}
+    }catch{if(!$p.HasExited){Write-Warning "Failed to stop Java PID $($p.Id): $_"}}
+  }
 }

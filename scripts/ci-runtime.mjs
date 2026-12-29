@@ -5,7 +5,7 @@ import {once} from 'node:events'
 import {access,mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
-import {delimiter,join,resolve} from 'node:path'
+import {delimiter,join,relative,resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 
 const root=resolve(process.env.CI_BUILD_ROOT||'.')
@@ -18,7 +18,8 @@ const origin='http://127.0.0.1:'+port(5)
 const mysql=process.argv.includes('--mysql')
 const agent=process.env.CI_JACOCO_AGENT
 const coverage=join(root,'target/coverage')
-const instrument=name=>agent?['-javaagent:'+agent+'=destfile='+join(coverage,name+'.exec')+',includes=asap.*,append=false']:[]
+// Keep the checkout's non-ASCII parent path out of the native Java agent options on Windows.
+const instrument=name=>agent?['-javaagent:'+agent+'=destfile='+relative(process.cwd(),join(coverage,name+'.exec'))+',includes=asap.*,append=false']:[]
 const children=new Set()
 const services=new Set()
 const dir=await mkdtemp(join(tmpdir(),'asap-ci-'))

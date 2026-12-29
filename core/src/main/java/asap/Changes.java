@@ -42,10 +42,14 @@ public final class Changes {
                 targetVersion=resubmit?c.body.n("expectedAchievementVersion"):c.body.n("expectedVersion");
                 if(targetVersion!=before.n("version"))throw ApiError.of(40902,"The achievement changed. Refresh it first.");
                 kind=before.s("type");
-            }else if(!Records.TYPES.contains(kind))throw ApiError.of(40002,"Choose a record type.");
+            }else{
+                if(!target.isBlank())throw ApiError.of(40002,"A new record cannot specify an existing record ID.");
+                if(!Records.TYPES.contains(kind))throw ApiError.of(40002,"Choose a record type.");
+            }
             D content=c.body.o("changeContent");
             if(type.equals("CREATE")&&(content.s("title").isBlank()||content.o(kind.toLowerCase(Locale.ROOT)).isEmpty()))
                 throw ApiError.of(40002,"Enter the title and type-specific record fields.");
+            if(kind.equals("PAPER"))content=Records.paperYearPatch(content);
             var files=evidence.materials(c.account(),scholar,c.body.ids("materialIds"),original==null?"":id);
             D r=d("applicationId",id,"changeType",type,"achievementId",target.isBlank()?null:target,"scholarId",scholar,
                 "accountId",c.account(),"achievementType",kind,"changeContent",content,"statement",c.body.s("statement"),
@@ -64,13 +68,25 @@ public final class Changes {
             ApiError.version(row,c.body.n("expectedVersion"));
             String decision=c.body.s("decision"),comment=c.body.s("comment").strip();
             if(!decision.equals("APPROVE")&&comment.isBlank())throw ApiError.of(40002,"Add a reason for the decision.");
+            String reviewedMatches="";
+            if(decision.equals("APPROVE")&&row.s("changeType").equals("CREATE")){
+                D content=row.o("changeContent");
+                String kind=row.s("achievementType");
+                D candidate=content.with("type",kind,"title",clean(content.s("title"),700),
+                    "year",Records.publicationYear(content,content.o(kind.toLowerCase(Locale.ROOT))),
+                    "source",d("name","Researcher submission"),"isSimulated",false);
+                reviewedMatches=records.reviewMatches(candidate,null);
+                if(!reviewedMatches.isEmpty()&&comment.isBlank())
+                    throw ApiError.conflict("A record with the same title and year exists. Check it and explain why both should be kept, or return this request.");
+            }
             String id=row.s("applicationId"),rid=id("R"),st=switch(decision){case "APPROVE"->"APPROVED";case "RETURN"->"RETURNED";default->"REJECTED";};
             D next=row.with("status",st,"reviewSyncStatus",decision.equals("APPROVE")?"PENDING":"APPLIED","reviewComment",comment,
                 "reviewedAt",time(),"version",row.n("version")+1);
             store.save("changes",id,next);
             store.save("changeReviews",rid,d("reviewId",rid,"applicationId",id,"decision",decision,"reviewerAccountId",c.account(),"comment",comment,
                 "reviewedAt",time(),"sequence",next.n("version")));
-            if(decision.equals("APPROVE"))store.save("changeEvents",id,d("applicationId",id,"actor",c.account(),"version",next.n("version")));
+            if(decision.equals("APPROVE"))store.save("changeEvents",id,d("applicationId",id,"actor",c.account(),"version",next.n("version"),
+                "reviewedMatches",reviewedMatches));
             else Records.notify(store,row.s("accountId"),"ACHIEVEMENT_REVIEWED","Record request "+st.toLowerCase(Locale.ROOT)+" (request "+id+")",null,id);
             auth.audit(c,"CHANGE_REVIEW","CHANGE_APPLICATION",id,decision);
             D payload=brief(next).with("reviewId",rid,"decision",decision,"reviewSyncStatus",next.s("reviewSyncStatus"));
@@ -96,7 +112,7 @@ public final class Changes {
                     D before=records.achievement(target);ownedRecord(sid,before);
                     if(before.n("version")!=row.n("expectedAchievementVersion"))throw ApiError.of(40902,"The record changed after submission.");
                 }
-                D result=records.publish(raw,target.isBlank()?null:target,event.s("actor"),null,"").record();
+                D result=records.publishReviewed(raw,target.isBlank()?null:target,event.s("actor"),event.s("reviewedMatches")).record();
                 if(!target.isBlank())records.protectReview(result.s("achievementId"),row.o("changeContent"));
                 store.save("changes",id,row.with("achievementId",result.s("achievementId"),"publishedVersion",result.n("version"),
                     "reviewSyncStatus","APPLIED","status","APPLIED","version",row.n("version")+1));
