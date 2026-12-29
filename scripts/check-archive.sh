@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PYTHONPATH=deploy/full python3 -B -m unittest discover -s deploy/full/test -p 'test_*.py'
-python3 -B -m unittest discover -s scripts -p 'test_prepare_catalog.py'
+python3 -B -m unittest discover -s scripts -p 'test_*catalog.py'
 stage=$(mktemp -d)
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf -- "$stage"' EXIT
 bash deploy/full/build.sh "$stage/full"

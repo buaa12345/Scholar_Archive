@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import hashlib
+from io import BytesIO
 import json
 from pathlib import Path
 import sqlite3
@@ -112,7 +113,7 @@ def load(db, path, mappings, fields):
                           reason TEXT, grp TEXT, mapped INTEGER, payload BLOB, fingerprint BLOB);
     """)
     digest = hashlib.sha256()
-    with path.open("rb") as source:
+    with (path if isinstance(path, BytesIO) else path.open("rb")) as source:
         for line, raw in enumerate(iter(lambda: source.readline(MAX_ROW + 1), b""), 1):
             digest.update(raw)
             if len(raw) > MAX_ROW:
