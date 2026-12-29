@@ -49,10 +49,15 @@ printf '%s\n' "$out"
 ~~~bash
 cd "$out"
 java -Xms500m -Xmx2000m -XX:ActiveProcessorCount=5 -cp 'classes:lib/*' asap.Build --consistent
-python3 verify.py --progress /data/openalex947/speed947/current.json snapshot.json
+python3 catalog_counts.py > catalog.json
+python3 verify.py --progress catalog.json snapshot.json
 ~~~
 
 该模式在一个 InnoDB 可重复读的只读事务内先取四类成果合计、论文引用总数和北京时间，再按主键流式读取文档。计数或引用不符、文档不可公开或 mysql 退出失败时不生成清单。事务建立后提交的插入和撤回将在下一次构建体现。长事务会使 InnoDB 保留旧行版本，需监测撤销日志、磁盘空间和写入延迟。暂存盘有 40 GiB 余量保护，数据库所在盘应独立监控。失败后使用另一空目录重新开始。时间戳以统计语句开始时间为准。
+
+在入库主机上运行 `python3 catalog_counts.py` 可获得同一只读快照下的公开真实成果总数和四类明细。每条有效成果按主键计一次，包含未标年份的记录，排除模拟、撤回及未公开数据。该命令按需扫描覆盖索引，查询限时 45 秒。网页仍读取已发布的快照。
+
+查看采集进度时可运行 `python3 catalog_counts.py --estimate /data/openalex947/speed947/current.json`。此模式仅查询非论文类别，将结果与最近完成批次的论文数相加，分别返回两次计数时间。请勿把估算输出写回论文检查点。验收脚本只在输入为 `PUBLIC_REAL` 且四类合计一致时计算与已发布快照的条数差。传入估算或旧的论文进度文件时，`counterDifference` 为 `null`。
 
 已冻结的导入可继续使用分段构建并从同一快照的检查点恢复。仅在导入已暂停、进度文件和四类真实公开成果的合计相符时，使用该次冻结记录的参数。
 

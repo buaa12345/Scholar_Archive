@@ -7,6 +7,8 @@ from datetime import datetime
 import urllib.parse
 import urllib.request
 
+from catalog_counts import KINDS
+
 def require(condition, message):
     if not condition:
         raise SystemExit(message)
@@ -22,13 +24,26 @@ def timestamp(value):
     return datetime.strptime(value, "%Y-%m-%d %H:%M:%S")
 
 def compare_progress(progress, expected):
-    # The ingest counter can include ineligible records. Never treat it as a published total.
+    # Legacy current.json tracks paper ingestion alone. Only compare equivalent scopes.
     require(type(progress.get("total")) is int and progress["total"] >= 0, "Invalid import counter")
-    delta = progress["total"] - expected["records"]
-    seconds = int((timestamp(progress["time"]) - timestamp(expected["asOf"])).total_seconds())
-    print(json.dumps({"ingestCounter": progress["total"], "ingestAsOf": progress["time"],
-                      "indexedRecords": expected["records"], "snapshotAsOf": expected["asOf"],
-                      "counterDifference": delta, "timestampDifferenceSeconds": seconds}))
+    scope = progress.get("scope", "PAPER")
+    require(scope in ("PAPER", "PUBLIC_REAL", "CHECKPOINT_ESTIMATE"), "Unknown counter scope")
+    report = {"ingestCounter": progress["total"], "ingestAsOf": progress["time"], "ingestScope": scope,
+              "indexedRecords": expected["records"], "snapshotAsOf": expected["asOf"],
+              "counterDifference": None,
+              "timestampDifferenceSeconds": int((timestamp(progress["time"]) - timestamp(expected["asOf"])).total_seconds())}
+    if scope != "PAPER":
+        counts = progress.get("byType")
+        require(isinstance(counts, dict) and set(counts) == set(KINDS) and
+                all(type(n) is int and n >= 0 for n in counts.values()) and
+                sum(counts.values()) == progress["total"], "Invalid catalog breakdown")
+        report["byType"] = counts
+        if scope == "PUBLIC_REAL":
+            report["counterDifference"] = progress["total"] - expected["records"]
+        else:
+            timestamp(progress["paperTime"])
+            report["paperTime"] = progress["paperTime"]
+    print(json.dumps(report))
 
 def verify(port, expected):
     origin = f"http://127.0.0.1:{int(port)}"
@@ -58,7 +73,7 @@ def verify(port, expected):
     require(sum(x['count'] for x in stats['byType']) == h['records'], "Type totals differ")
     for entry in stats['byType']:
         kind = entry['type']
-        require(kind in ('PAPER', 'PATENT', 'PROJECT', 'AWARD'), "Unknown type")
+        require(kind in KINDS, "Unknown type")
         result = api('search/achievements?pageSize=1&types=' + kind)
         require(result['total'] == entry['count'], kind + " count differs")
         if entry['count']:
