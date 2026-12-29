@@ -12,7 +12,13 @@ public final class PortableMain {
         if(args.length<1)throw new IllegalArgumentException("Specify online, search, crawl-control, crawl-executor, data-executor or gateway.");
         Settings s=Settings.env(Settings.role(args[0]));
         if(s.cloud())throw new IllegalArgumentException("Use the Spring Boot artifacts in cloud mode.");
-        if(s.role()==GATEWAY){serve(s,new Gateway(s)::run);return;}
+        if(s.role()==GATEWAY){
+            // A burst of 300 keep-alive clients exceeds the JDK server's default idle pool
+            // of 200. Closing surplus sockets races the next request on the same connection.
+            System.getProperties().putIfAbsent("sun.net.httpserver.maxIdleConnections","512");
+            serve(s,new Gateway(s)::run);
+            return;
+        }
         Api api=new Api(s,ObjectsStore.local(s),Auth.PORTABLE,null);
         boolean worker=s.role()==CRAWL_EXECUTOR||s.role()==DATA_EXECUTOR;
         ScheduledExecutorService executor=worker||s.role()==ONLINE?Executors.newSingleThreadScheduledExecutor():null;

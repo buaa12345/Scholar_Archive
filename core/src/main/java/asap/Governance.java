@@ -267,13 +267,42 @@ final class Governance {
         return new Outcome("QUARANTINED",null,d("issueType",code,"reason",reason,"candidateAchievementIds",candidates),false);
     }
 
+    // A bound review edits the current record. The original sample is evidence, not a new
+    // source revision: don't replace the preferred source, digest or watermark with it.
+    private Outcome correctExisting(D before,D source,D correction,String actor){
+        String id=before.s("achievementId"),kind=before.s("type"),subtype=lower(kind);
+        try{
+            D patch=Records.reviewPatch(correction,kind);
+            if(kind.equals("PAPER"))patch=Records.paperYearPatch(patch,before);
+            D normalized=normalize(Records.mergePatch(before,patch),source,new ArrayList<>());
+            D fixed=d();
+            patch.forEach((key,value)->{
+                if(normalized.containsKey(key))fixed.put(key,value instanceof Map<?,?>?
+                    normalized.o(key).select(obj(value).keySet().toArray(String[]::new)):normalized.get(key));
+            });
+            if(DATE_FIELDS.stream().anyMatch(patch.o(subtype)::containsKey))
+                fixed.put("datePrecision",normalized.o("datePrecision"));
+            var saved=records.publishReviewed(fixed,id,actor,"");
+            records.protectReview(id,patch);
+            return new Outcome(saved.changed()?"UPDATED":"UNCHANGED",saved.record(),null,saved.changed());
+        }catch(ApiError e){
+            if(e.status()>=500)throw e;
+            return issue(e.status()==409?"STRONG_KEY_CONFLICT":"VALIDATION",e.getMessage(),List.of());
+        }
+    }
+
     Outcome process(D raw,D source,String rawRef,String actor,String decision,String target,String priorTarget,D correction){
         String sourceId=source.s("sourceId"),external=clean(raw.s("sourceIdentifier"),240);
         if(external.isBlank())return issue("VALIDATION","A stable sourceIdentifier is required.",List.of());
         long stamp=sourceTime(raw);
         if(stamp<0)return issue("VALIDATION","Invalid source update date.",List.of());
         D input;var warnings=new ArrayList<D>();
-        try{input=normalize(raw,source,warnings);}catch(ApiError error){if(error.status()>=500)throw error;return issue("VALIDATION",error.getMessage(),List.of());}
+        try{
+            // A quarantined sample may still contain the old year in the other field.
+            if(decision.equals("CORRECT")&&raw.s("type").strip().equalsIgnoreCase("PAPER"))
+                raw=Records.mergePatch(raw,Records.paperYearPatch(correction));
+            input=normalize(raw,source,warnings);
+        }catch(ApiError error){if(error.status()>=500)throw error;return issue("VALIDATION",error.getMessage(),List.of());}
         boolean sim=simulated(input);String binding=bindingKey(sourceId,external,sim);
         D previous=store.find("sourceIdentity",binding);
         if(previous==null){
@@ -283,6 +312,19 @@ final class Governance {
         }
         String digest=signature(raw),oldId=previous==null?"":previous.s("achievementId");
         long oldStamp=previous==null?0:previous.n("sourceVersion");
+        if(decision.equals("CORRECT")){
+            if(!priorTarget.isBlank()&&!priorTarget.equals(oldId))
+                return issue("STALE_DECISION","The source binding changed before correction.",List.of());
+            if(!oldId.isBlank()){
+                D current=store.find("achievements",oldId);
+                if(!Records.visible(current)||!current.s("type").equals(input.s("type"))||simulated(current)!=sim)
+                    return issue("IDENTITY_CONFLICT","The target type or data scope changed.",List.of());
+                var result=correctExisting(current,source,correction,actor);
+                if(result.record()!=null)
+                    observe(binding,digest,source,external,rawRef,stamp,sim,warnings,oldId,result.action(),input.o("source").s("recordUrl"));
+                return result;
+            }
+        }
         if(decision.isBlank()&&previous!=null&&(previous.s("digest").equals(digest)||
             oldStamp>0&&(stamp==0||stamp<oldStamp))){
             observe(binding,digest,source,external,rawRef,stamp,sim,warnings,oldId,stamp<oldStamp?"STALE":"UNCHANGED",input.o("source").s("recordUrl"));
@@ -322,21 +364,15 @@ final class Governance {
             decision.isBlank()&&previous!=null&&Boolean.FALSE.equals(previous.get("preferred")));
         Records.Published saved;
         if(linked)saved=new Records.Published(before,false);
-        else{
-            D effective=before==null?input:Records.mergePatch(input,before.o("_overrides"));
-            if(decision.equals("CORRECT")){
-                D fixed=d();
-                correction.forEach((key,value)->{
-                    if(input.containsKey(key))fixed.put(key,value instanceof Map<?,?>?
-                        input.o(key).select(obj(value).keySet().toArray(String[]::new)):input.get(key));
-                });
-                effective=Records.mergePatch(effective,fixed);
-            }
-            try{saved=records.publishGoverned(effective.with("_analyticsSourceId",sourceId,"_analyticsSourceRule",RULE),
-                before==null?null:existing,actor);}
-            catch(ApiError e){if(e.status()>=500)throw e;return issue("VALIDATION",e.getMessage(),List.of());}
-        }
+        else try{
+            D overrides=before==null?d():before.o("_overrides");
+            if(input.s("type").equals("PAPER"))overrides=Records.paperYearPatch(overrides);
+            D effective=Records.mergePatch(input,overrides);
+            saved=records.publishGoverned(effective.with("_analyticsSourceId",sourceId,"_analyticsSourceRule",RULE),
+                before==null?null:existing,actor);
+        }catch(ApiError e){if(e.status()>=500)throw e;return issue("VALIDATION",e.getMessage(),List.of());}
         String id=saved.record().s("achievementId");
+        if(!linked&&decision.equals("CORRECT"))records.protectReview(id,correction);
         register(saved.record());
         String action=before==null?"INSERTED":linked?"LINKED":saved.changed()?"UPDATED":"UNCHANGED";
         store.save("sourceIdentity",binding,d("achievementId",id,"sourceId",sourceId,"sourceIdentifier",external,

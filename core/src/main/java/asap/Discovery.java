@@ -133,14 +133,21 @@ public final class Discovery {
         D p=records.portal(s.s("scholarId"));
         return s.with("bindingStatus",p==null?"NO_PORTAL":p.s("bindingStatus"));
     }
-    private List<D> profileRecords(String scholar,D portal){
-        var hidden=new HashSet<>(portal==null?List.of():portal.ids("hiddenAchievements"));
-        return records.authored(scholar).stream().filter(record->!hidden.contains(record.s("achievementId"))).toList();
+    private D profileRecords(String scholar,D portal,D query,boolean countsOnly){
+        List<String> hidden=portal==null?List.of():portal.ids("hiddenAchievements");
+        // updatedAt is only available in the document, not in the relational index.
+        if(store instanceof Store.Sql sql&&!query.s("sort").equals("updated_desc"))
+            return sql.query(c->SqlCatalog.profile(c,scholar,hidden,query,countsOnly));
+        var excluded=new HashSet<>(hidden);
+        var works=records.authored(scholar).stream().filter(record->!excluded.contains(record.s("achievementId"))).toList();
+        if(!countsOnly)return Records.page(match(works,query,false).stream().map(Records::summary).toList(),query);
+        D counts=d("total",works.size());
+        for(String type:Records.TYPE_ORDER)counts.put(type,works.stream().filter(r->r.s("type").equals(type)).count());
+        return counts;
     }
     private D scholarPage(D s,Auth.Actor actor){
         String sid=s.s("scholarId");D portal=records.portal(sid);
-        var authors=profileRecords(sid,portal);D counts=d("total",authors.size());
-        for(String type:Records.TYPE_ORDER)counts.put(type,authors.stream().filter(r->r.s("type").equals(type)).count());
+        D counts=profileRecords(sid,portal,d(),true);
         D viewer=null;
         if(actor!=null){
             String active=store.all("claims").stream().filter(c->c.s("scholarId").equals(sid)&&c.s("accountId").equals(actor.id())&&
@@ -151,9 +158,15 @@ public final class Discovery {
         return scholarSummary(s).with("portal",portal==null?null:portal.select("portalId","bindingStatus"),
             "achievementCounts",counts,"viewerContext",viewer,"updatedAt",s.s("updatedAt"),"biography",portal==null?"":portal.s("biography"));
     }
-    private List<D> fields(String parent,boolean children,int depth){
-        return store.all("fields").stream().filter(f->f.s("parentId").equals(parent))
-            .map(f->f.with("children",children&&depth<12?fields(f.s("fieldId"),true,depth+1):List.of())).toList();
+    private List<D> fields(String parent,boolean children){
+        Map<String,List<D>> byParent=new HashMap<>();
+        for(D field:store.all("fields"))
+            byParent.computeIfAbsent(field.s("parentId"),k->new ArrayList<>()).add(field);
+        return fieldTree(byParent,parent,children?12:0);
+    }
+    private static List<D> fieldTree(Map<String,List<D>> byParent,String parent,int remaining){
+        return byParent.getOrDefault(parent,List.of()).stream()
+            .map(f->f.with("children",remaining>0?fieldTree(byParent,f.s("fieldId"),remaining-1):List.of())).toList();
     }
     Wire.Result run(Wire.Call c){
         D q=c.q;
@@ -186,12 +199,12 @@ public final class Discovery {
                 }yield ok(d("suggestions",limit(new ArrayList<>(hits.values()),q.n("limit")>0?q.n("limit"):10)));
             }
             case "listScholars"->ok(directory(q));
-            case "getScholarPortal"->ok(scholarPage(records.scholar(c.p.s("scholarId")),c.actor));
-            case "listScholarAchievements"->{
+            case "getScholarPortal"->ok(store.readSnapshot(()->scholarPage(records.scholar(c.p.s("scholarId")),c.actor)));
+            case "listScholarAchievements"->ok(store.readSnapshot(()->{
                 String id=records.scholar(c.p.s("scholarId")).s("scholarId");
-                yield ok(Records.page(match(profileRecords(id,records.portal(id)),q,false).stream().map(Records::summary).toList(),q));
-            }
-            case "listFields"->ok(d("list",fields(q.s("parentId"),q.b("includeChildren"),0)));
+                return profileRecords(id,records.portal(id),q,false);
+            }));
+            case "listFields"->ok(d("list",fields(q.s("parentId"),q.b("includeChildren"))));
             case "listInstitutions"->ok(Records.page(store.all("institutions").stream().filter(i->includes(i.s("name")+" "+LABELS.getOrDefault(i.s("institutionId"),""),q.s("q"))).toList(),q));
             case "getStatsOverview","getFieldStats","getInstitutionStats","getStatsDashboard",
                  "getHotTopics","getCoauthorNetwork"->analytics.run(c);

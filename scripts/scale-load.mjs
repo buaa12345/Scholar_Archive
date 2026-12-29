@@ -4,6 +4,7 @@ import {spawn,execFileSync} from 'node:child_process'
 import {once} from 'node:events'
 import {mkdtemp,rm,writeFile} from 'node:fs/promises'
 import {Agent,get} from 'node:http'
+import {randomUUID} from 'node:crypto'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {delimiter,join,resolve} from 'node:path'
@@ -66,11 +67,13 @@ async function serve(role,port,args){
 const clients=Array.from({length:users},()=>new Agent({keepAlive:true,maxSockets:1}))
 function read(agent,path,timeout=45000){
   return new Promise((resolve,reject)=>{
-    const req=get(origin+path,{agent,signal:AbortSignal.timeout(timeout)},res=>{
+    const traceId=randomUUID(),startedAt=new Date().toISOString()
+    const fail=error=>reject(Object.assign(error,{request:{traceId,startedAt,path,reusedSocket:req.reusedSocket}}))
+    const req=get(origin+path,{agent,headers:{'X-Trace-Id':traceId},signal:AbortSignal.timeout(timeout)},res=>{
       let body=''
       res.setEncoding('utf8')
       res.on('data',chunk=>body+=chunk)
-      res.on('error',reject)
+      res.on('error',fail)
       res.on('end',()=>{
         try{
           if(res.statusCode!==200)throw Error('HTTP '+res.statusCode)
@@ -78,10 +81,10 @@ function read(agent,path,timeout=45000){
           if(path==='/healthz')return resolve(message)
           if(message.code!==0)throw Error('code '+message.code)
           resolve(message.data)
-        }catch(e){reject(e)}
+        }catch(e){fail(e)}
       })
     })
-    req.on('error',reject)
+    req.on('error',fail)
   })
 }
 const ids=[]
@@ -116,7 +119,7 @@ function summary(rows){
   const p=percent=>Math.round(values[Math.ceil(values.length*percent/100)-1])
   const failed=rows.filter(r=>r.error)
   return {requests:rows.length,failed:failed.length,p50:p(50),p95:p(95),p99:p(99),max:p(100),
-    errors:[...new Set(failed.map(r=>r.error))].slice(0,3)}
+    errors:[...new Set(failed.map(r=>r.error))].slice(0,3),firstFailures:failed.slice(0,3)}
 }
 async function scenario(name,mix,rounds){
   const rows=[]
@@ -126,9 +129,9 @@ async function scenario(name,mix,rounds){
       const i=round*users+user
       const kind=mix[(user+round)%mix.length]
       const before=performance.now()
-      let error
-      try{await visit(agent,kind,i*37+11)}catch(e){error=e.message.slice(0,160)}
-      rows.push({kind,ms:performance.now()-before,error})
+      let error,request
+      try{await visit(agent,kind,i*37+11)}catch(e){error=e.message.slice(0,160);request=e.request}
+      rows.push({kind,round,user,ms:performance.now()-before,error,request})
     }
   }))
   const seconds=(performance.now()-start)/1000

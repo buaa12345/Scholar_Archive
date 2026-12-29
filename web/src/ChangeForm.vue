@@ -17,20 +17,27 @@ const fields=ref<{value:string;label:string}[]>([]),institutions=ref<Reference[]
 const loading=ref(false),loadError=ref(''),uploading=ref(false)
 const {busy,error,run,write}=useMutation()
 const correction=computed(()=>!!record.value)
+const editableFields=computed(()=>detailFields[kind.value].filter(field=>field.key!=='publicationYear'))
 const eligible=computed(()=>record.value?profiles.value.filter(profile=>record.value?.authors?.some(author=>author.scholarId===profile.scholarId)):profiles.value)
 const recordValue=(key:string)=>record.value?.[typeKey(kind.value)]?.[key]
 
+// A returned patch can explicitly clear a field. Only omitted keys inherit the published value.
+function proposed(patch:Record<string,unknown>|undefined,key:string,fallback:unknown){
+  return patch&&Object.hasOwn(patch,key)?patch[key]:fallback
+}
 function fill(saved?:ChangeRequest){
   const patch=saved?.changeContent??{},rec=record.value
   const proposedDetails=patch[typeKey(kind.value)] as Record<string,unknown>|undefined
-  title.value=String(patch.title??rec?.title??'');year.value=String(patch.year??rec?.year??'');abstractText.value=String(patch.abstractText??rec?.abstractText??'')
-  sourceUrl.value=String((patch.source as {recordUrl?:string})?.recordUrl??rec?.source?.recordUrl??'')
+  title.value=String(patch.title??rec?.title??'')
+  year.value=String(patch.year??proposedDetails?.publicationYear??rec?.year??rec?.paper?.publicationYear??'')
+  abstractText.value=String(proposed(patch,'abstractText',rec?.abstractText)??'')
+  sourceUrl.value=String(proposed(patch.source as Record<string,unknown>|undefined,'recordUrl',rec?.source?.recordUrl)??'')
   statement.value=saved?.statement??'';materials.value=saved?.materials??[]
   authors.value=((patch.authors as Author[]|undefined)??rec?.authors??[]).map(a=>({...a}))
   institutionIds.value=((patch.institutions as Reference[]|undefined)??rec?.institutions??[]).flatMap(item=>item.institutionId?[item.institutionId]:[])
   fieldIds.value=((patch.fields as Reference[]|undefined)??rec?.fields??[]).flatMap(item=>item.fieldId?[item.fieldId]:[])
-  detail.value=Object.fromEntries(detailFields[kind.value].map(field=>{
-    const initial=proposedDetails?.[field.key]??recordValue(field.key)
+  detail.value=Object.fromEntries(editableFields.value.map(field=>{
+    const initial=proposed(proposedDetails,field.key,recordValue(field.key))
     return [field.key,Array.isArray(initial)?initial.join(', '):String(initial??'')]
   }))
 }
@@ -76,7 +83,7 @@ function content(){
   const changes:Record<string,unknown>={}
   const before=record.value
   const specific:Record<string,unknown>={}
-  for(const field of detailFields[kind.value]){
+  for(const field of editableFields.value){
     const raw=String(detail.value[field.key]??'').trim()
     const old=recordValue(field.key)
     const oldInput=Array.isArray(old)?old.join(', '):String(old??'')
@@ -88,15 +95,16 @@ function content(){
       else if(oldInput)throw Error(`${field.label} requires a value.`)
     }else specific[field.key]=raw||null
   }
+  if(kind.value==='PAPER'&&year.value&&Number(year.value)!==before?.year)specific.publicationYear=Number(year.value)
   if(Object.keys(specific).length)changes[typeKey(kind.value)]=specific
   if(title.value.trim()!==String(before?.title??''))changes.title=title.value.trim()
-  if(abstractText.value.trim()!==String(before?.abstractText??''))changes.abstractText=abstractText.value.trim()
+  if(abstractText.value.trim()!==String(before?.abstractText??''))changes.abstractText=abstractText.value.trim()||null
   if(year.value&&Number(year.value)!==before?.year)changes.year=Number(year.value)
   if(!year.value&&before?.year)throw Error('Enter the corrected record year.')
   if(sourceUrl.value.trim()!==String(before?.source?.recordUrl??'')){
     const recordUrl=sourceUrl.value.trim()?externalLink(sourceUrl.value.trim()):null
     if(sourceUrl.value.trim()&&!recordUrl)throw Error('Use an HTTPS address for the public source.')
-    changes.source={...before?.source,recordUrl}
+    changes.source={recordUrl}
   }
   if(institutionIds.value.join()!==(before?.institutions??[]).map(i=>i.institutionId).join())changes.institutions=institutionIds.value.map(id=>({institutionId:id,name:institutions.value.find(i=>i.institutionId===id)?.name??id}))
   if(fieldIds.value.join()!==(before?.fields??[]).map(i=>i.fieldId).join())changes.fields=fieldIds.value.map(id=>({fieldId:id,name:fields.value.find(i=>i.value===id)?.label.trim()??id}))
@@ -139,12 +147,12 @@ function submit(){return run(async()=>{
           <div class="field"><label for="change-record-type">Record type</label><select id="change-record-type" v-model="kind" :disabled="correction||!!existing" @change="typeChanged">
             <option v-for="(name,id) in recordTypes" :key="id" :value="id">{{name}}</option></select></div>
           <label class="field">Title <input v-model="title" required maxlength="700"></label>
-          <label class="field">Record year <input v-model="year" type="number" min="1000" max="2100"></label>
+          <label class="field">{{kind==='PAPER'?'Publication year':'Record year'}} <input v-model="year" type="number" min="1000" max="2100"></label>
           <label class="field">Abstract <textarea v-model="abstractText" maxlength="10000" rows="4"></textarea></label>
           <label class="field">Public source URL <input v-model="sourceUrl" type="url" maxlength="1000"></label>
           <section class="section-gap"><h2>{{typeLabel(kind)}} metadata</h2><div class="two">
-            <label v-for="field in detailFields[kind]" :key="field.key" class="field">{{field.label}}
-              <input v-model="detail[field.key]" :type="field.type==='keywords'?'text':field.type??'text'" :min="field.key==='publicationYear'?1000:field.type==='number'?0:undefined" :max="field.key==='publicationYear'?2100:undefined"
+            <label v-for="field in editableFields" :key="field.key" class="field">{{field.label}}
+              <input v-model="detail[field.key]" :type="field.type==='keywords'?'text':field.type??'text'" :min="field.type==='number'?0:undefined"
                 :placeholder="field.type==='keywords'?'Separate keywords with commas':undefined"></label>
           </div></section>
           <label class="field">Institutions <select v-model="institutionIds" multiple size="3">

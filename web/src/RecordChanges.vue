@@ -43,7 +43,7 @@ watch(()=>[route.fullPath,revision.value],async(_url,_old,onCleanup)=>{
   const id=String(route.params.id??'')
   if(item.value?.applicationId!==id){item.value=null;comment.value='';materials.value=[]}
   loading.value=true;loadError.value=''
-  status.value=String(route.query.status??'');type.value=String(route.query.changeType??'');search.value=String(route.query.q??'')
+  status.value=String(route.query.status??(admin.value?'PENDING_REVIEW':''));type.value=String(route.query.changeType??'');search.value=String(route.query.q??'')
   async function readDetail(){
     const result=await api<ChangeRequest>('/change-applications/'+encodeURIComponent(id),{signal:ctl.signal})
     if(ctl.signal.aborted)return
@@ -82,9 +82,9 @@ function review(decision:string){return run(async()=>{
       <p v-if="loadError||error" class="errorbox" role="alert">{{loadError||error}} <button v-if="loadError" @click="revision++">Retry</button></p>
       <template v-if="!route.params.id">
         <form v-if="admin" class="row pad-top" @submit.prevent="router.push(base+qs({status,changeType:type,q:search}))">
-          <label>Status <select v-model="status"><option value="">All statuses</option><option v-for="entry in statuses" :key="entry" :value="entry">{{label(entry)}}</option></select></label>
+          <label>Status <select v-model="status"><option v-for="entry in statuses" :key="entry" :value="entry">{{label(entry)}}</option></select></label>
           <label>Request type <select v-model="type"><option value="">All types</option><option value="CREATE">New record</option><option value="CORRECTION">Correction</option></select></label>
-          <label>Title or request ID <input v-model="search"></label><button>Filter</button>
+          <label>Title, scholar or request ID <input v-model="search" maxlength="100"></label><button>Filter</button>
         </form>
         <div v-else class="row"><RouterLink to="/workspace">My workspace</RouterLink><RouterLink :to="{path:'/change/new',query:{scholarId:route.query.scholarId}}">Add a research record</RouterLink></div>
         <div v-if="list" class="table-scroll pad-top"><p v-if="!list.list.length" class="empty">No requests match this view.</p>

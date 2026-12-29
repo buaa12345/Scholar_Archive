@@ -103,13 +103,20 @@ const publishedId=publication.achievementId
 const totalBefore=(await request('/stats/overview')).achievementCount
 await put(workspace+'/achievements/'+publishedId,{hiddenOnProfile:true,expectedVersion:blueprint.version},researcher)
 assert.equal((await request('/scholars/'+sid+'/achievements')).total,0)
+assert.equal((await request('/scholars/'+sid)).achievementCounts.PAPER,0)
 assert.equal((await request(workspace+'/achievements',{token:researcher})).list[0].hiddenOnProfile,true)
 assert.equal((await request('/stats/overview')).achievementCount,totalBefore)
 assert.equal((await request('/search/achievements?q=publication+check')).total,1)
 const mutable=(await request('/achievements/'+publishedId))
+await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,
+  expectedVersion:mutable.version,changeContent:{paper:{publicationYear:null}}},researcher,400,randomUUID(),40002)
 const correctedTitle='Plan C verified catalogue correction'
 const correction=await post('/change-applications',{changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,
-  expectedVersion:mutable.version,changeContent:{title:correctedTitle,paper:{doi:'10.4321/archive-fixture'}}},researcher,201)
+  expectedVersion:mutable.version,changeContent:{title:correctedTitle,paper:{doi:'10.4321/archive-fixture',publicationYear:2025}}},researcher,201)
+const pendingCorrections=async q=>(await request('/admin/change-applications?changeType=CORRECTION&q='+encodeURIComponent(q),{token:admin})).list
+for(const q of [mutable.title,correctedTitle,'Demo New Researcher',correction.applicationId]){
+  assert.ok((await pendingCorrections(q)).some(item=>item.applicationId===correction.applicationId&&item.title===correctedTitle))
+}
 await request('/change-applications/'+correction.applicationId,{token:rival,code:404,appCode:40401})
 assert.equal((await request('/achievements/'+publishedId)).title,mutable.title)
 await post('/admin/change-applications/'+correction.applicationId+'/review',{decision:'RETURN',expectedVersion:correction.version,comment:'Confirm the source.'},admin)
@@ -120,6 +127,8 @@ await post('/admin/change-applications/'+correction.applicationId+'/review',{dec
 await eventually(()=>request('/change-applications/'+correction.applicationId,{token:researcher}),r=>r.status==='APPLIED')
 const corrected=await request('/achievements/'+publishedId)
 assert.equal(corrected.paper.doi,'10.4321/archive-fixture')
+assert.equal(corrected.year,2025)
+assert.equal(corrected.paper.publicationYear,2025)
 assert.equal(corrected.paper.journalOrConference,mutable.paper.journalOrConference)
 assert.ok(corrected.version>mutable.version)
 assert.equal((await request('/change-applications/mine?scholarId='+sid,{token:researcher})).total,2)
@@ -129,11 +138,57 @@ const afterReview=await request(workspace,{token:researcher})
 await put(workspace+'/achievements/'+publishedId,{hiddenOnProfile:false,expectedVersion:afterReview.version},researcher)
 const portalRecord=(await request('/scholars/'+sid+'/achievements')).list.find(v=>v.achievementId===publishedId)
 assert.equal(portalRecord?.title,correctedTitle)
-const searchQuery=new URLSearchParams({q:'verified catalogue correction',types:'PAPER',authorIds:sid})
+const searchQuery=new URLSearchParams({q:'verified catalogue correction',types:'PAPER',authorIds:sid,yearFrom:2025,yearTo:2025})
 await eventually(()=>request('/search/achievements?'+searchQuery),r=>r.list.some(v=>v.achievementId===publishedId&&v.title===correctedTitle))
 assert.equal((await request('/search/achievements?q=publication+check&authorIds='+sid)).total,0)
 console.log('PASS concurrent review, private workspace, optimistic version, profile-only hiding, correction resubmission and notifications')
 console.log('PASS delivery flow: verified profile approval, creation/correction, publication notifications, portal and search revisions')
+
+const submitPaper=(title,paper,extra={},code=201)=>post('/change-applications',{
+  changeType:'CREATE',achievementType:'PAPER',scholarId:sid,changeContent:{title,paper,...extra}
+},researcher,code)
+const approvePaper=(item,comment='',code=202)=>post('/admin/change-applications/'+item.applicationId+'/review',
+  {decision:'APPROVE',expectedVersion:item.version,comment},admin,code)
+const appliedPaper=item=>eventually(()=>request('/change-applications/'+item.applicationId,{token:researcher}),r=>r.status==='APPLIED')
+await submitPaper('Mismatched years',{publicationYear:2024},{year:2025},400)
+const distinct=await submitPaper(correctedTitle,{doi:'10.4321/another-fixture',citationCount:12},{year:2025})
+await approvePaper(distinct)
+const secondId=(await appliedPaper(distinct)).achievementId
+assert.notEqual(secondId,publishedId)
+assert.equal((await request('/achievements/'+secondId)).paper.publicationYear,2025)
+const duplicate=await submitPaper('Different title',{doi:'https://doi.org/10.4321/ARCHIVE-FIXTURE',publicationYear:2023})
+await approvePaper(duplicate,'',409)
+const possible=await submitPaper(correctedTitle,{publicationYear:2025})
+await approvePaper(possible,'',409)
+await approvePaper(possible,'Verified a separate conference publication.')
+const thirdId=(await appliedPaper(possible)).achievementId
+assert.equal(new Set([publishedId,secondId,thirdId]).size,3)
+assert.deepEqual(await request('/achievements/'+publishedId),corrected)
+assert.equal((await request('/scholars/'+sid)).achievementCounts.PAPER,3)
+const sorted='/scholars/'+sid+'/achievements?types=PAPER&yearFrom=2025&yearTo=2025&sort=citations_desc&pageSize=1'
+const firstPage=await request(sorted)
+assert.equal(firstPage.total,3)
+assert.equal(firstPage.list[0].achievementId,secondId)
+assert.notEqual((await request(sorted+'&page=2')).list[0].achievementId,secondId)
+assert.equal((await request(sorted+'&page=4')).list.length,0)
+const linkRequest={changeType:'CORRECTION',scholarId:sid,achievementId:publishedId,expectedVersion:corrected.version}
+await post('/change-applications',{...linkRequest,changeContent:{source:{recordUrl:'invalid'}}},researcher,400,randomUUID(),40001)
+await post('/change-applications',{...linkRequest,changeContent:{award:{awardName:'Wrong type'}}},researcher,400,randomUUID(),40002)
+const recordUrl='https://example.test/updated'
+const link=await post('/change-applications',{...linkRequest,
+  changeContent:{source:{...corrected.source,recordUrl}}},researcher,201)
+assert.deepEqual((await request('/change-applications/'+link.applicationId,{token:researcher})).changeContent,{source:{recordUrl}})
+assert.equal((await pendingCorrections(correctedTitle)).find(a=>a.applicationId===link.applicationId)?.title,correctedTitle)
+assert.equal((await request('/change-applications/mine',{token:researcher})).list.find(a=>a.applicationId===link.applicationId)?.title,correctedTitle)
+assert.ok(!(await request('/change-applications/mine',{token:rival})).list.some(a=>a.applicationId===link.applicationId))
+await approvePaper(link)
+await appliedPaper(link)
+const linked=await request('/achievements/'+publishedId)
+assert.deepEqual(linked.source,{...corrected.source,recordUrl})
+assert.deepEqual(linked.paper,corrected.paper)
+assert.ok(!(await pendingCorrections(link.applicationId)).length)
+console.log('PASS searchable correction history and link-only updates preserve source metadata')
+console.log('PASS independent same-title records, duplicate review, synchronized years and profile pagination')
 
 const template=new FormData();template.set('sourceId','DS-TEMPLATE')
 template.set('file',new File([await readFile(new URL('../samples/harvest.json',import.meta.url))],'harvest.json',{type:'application/json'}))

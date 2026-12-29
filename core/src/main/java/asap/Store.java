@@ -54,10 +54,16 @@ public interface Store {
     default D portalFor(String id){
         return all("portals").stream().filter(x->x.s("scholarId").equals(id)).findFirst().orElse(null);
     }
-    default D duplicate(String dedup,String kind,String title,long year){
-        for(D r:scan("achievements"))if(r.s("_dedup").equals(dedup)||
-            r.s("type").equals(kind)&&lower(r.s("title")).equals(title)&&Records.year(r)==year)return r;
-        return null;
+    default List<D> publicationCandidates(D row){
+        String strong=Governance.strong(row);
+        var candidates=new ArrayList<D>();
+        for(D r:scan("achievements")){
+            if(!r.s("type").equals(row.s("type"))||Governance.simulated(r)!=Governance.simulated(row))continue;
+            if(!strong.isBlank()&&strong.equals(Governance.strong(r))||
+                Records.year(r)==Records.year(row)&&lower(r.s("title")).equals(lower(row.s("title"))))
+                candidates.add(r);
+        }
+        return candidates;
     }
     <T>T readSnapshot(Supplier<T> action);
     D find(String bucket,String id);
@@ -243,10 +249,10 @@ public interface Store {
             return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM asap_portal p JOIN asap_document d ON d.bucket='portals' "+
                 "AND d.id=p.portal_id WHERE p.scholar_id=? LIMIT 1",id).stream().findFirst().orElse(null));
         }
-        @Override public D duplicate(String dedup,String kind,String title,long year){
+        @Override public List<D> publicationCandidates(D row){
             return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM asap_work w JOIN asap_document d ON d.bucket='achievements' "+
-                "AND d.id=w.work_id WHERE w.dedup_key=? OR w.title_key=? ORDER BY w.work_id LIMIT 1",
-                dedup,SqlCatalog.titleKey(kind,title,year)).stream().findFirst().orElse(null));
+                "AND d.id=w.work_id WHERE w.simulated=? AND (w.title_key=? OR (w.visible IN (0,1) AND w.quality_key=?))",
+                Governance.simulated(row),SqlCatalog.titleKey(row.s("type"),row.s("title"),Records.year(row)),CatalogAudit.key(row)));
         }
         @Override public List<D> due(long now,int limit){
             return query(c->SqlCatalog.docs(c,"SELECT d.payload FROM (SELECT event_id,due_at FROM asap_index_due "+
