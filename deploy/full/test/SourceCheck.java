@@ -14,15 +14,18 @@ import static asap.Json.*;
 public final class SourceCheck {
     private static final String WHEN="2026-01-02 03:04:05";
     private static String row(String id,String visibility){
-        return id+"\t"+stringify(d("achievementId",id,"type","PAPER","visibility",visibility,
+        return id+"\tPAPER\t"+stringify(d("achievementId",id,"type","PAPER","visibility",visibility,
             "isSimulated",false,"year",2024,"title","Synthetic row "+id,
             "paper",d("citationCount",3),"source",d("name","Test")))+"\n";
     }
     private static void check(String rows,boolean valid)throws Exception{
+        check(rows,valid,"2\t0\t0\t0");
+    }
+    private static void check(String rows,boolean valid,String breakdown)throws Exception{
         try(var dir=new ByteBuffersDirectory();
             var out=new IndexWriter(dir,new IndexWriterConfig(new StandardAnalyzer()).setCommitOnClose(false))){
             try{
-                var source=Build.stream(new BufferedReader(new StringReader("2\t6\t"+WHEN+"\n"+rows)),out);
+                var source=Build.stream(new BufferedReader(new StringReader("2\t6\t"+WHEN+"\t"+breakdown+"\n"+rows)),out);
                 if(!valid)throw new AssertionError("Invalid snapshot accepted");
                 source.verify(2,6,WHEN);
                 try{source.verify(2,6,"2026-01-02 03:04:06");throw new AssertionError("Wrong snapshot accepted");}
@@ -79,6 +82,8 @@ public final class SourceCheck {
     public static void main(String[] args)throws Exception{
         String first=row("A-1","PUBLIC"),second=row("A-2","PUBLIC");
         check(first+second,true);
+        check(first+second,false,"1\t1\t0\t0"); // Same total and citations, wrong breakdown.
+        check(first+second.replace("\tPAPER\t","\tAWARD\t"),false);
         check(first,false);
         check(first+row("A-2","PRIVATE"),false);
         check(first+second.replace("\"citationCount\":3","\"citationCount\":2"),false);

@@ -18,4 +18,4 @@ for name in jackson-core jackson-annotations jackson-databind; do
 done
 javac --release 17 -cp "$out/lib/*" -d "$out/classes" deploy/full/*.java
 (cd web && VITE_READ_ONLY=1 VITE_FULL_INDEX=1 npm run build -- --outDir "$out/web/dist" --emptyOutDir)
-cp deploy/full/{launch.sh,verify.py,scholar-full-v1.service} "$out/"
+cp deploy/full/{launch.sh,verify.py,catalog_counts.py,scholar-full-v1.service} "$out/"

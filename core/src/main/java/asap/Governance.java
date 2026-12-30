@@ -13,6 +13,9 @@ final class Governance {
         "project",List.of("projectNumber","fundingSource","fundingAmount","currency","startDate","endDate","status"),
         "award",List.of("awardNumber","awardName","awardingBody","awardLevel","awardDate"));
     private static final List<String> DATE_FIELDS=List.of("publicationDate","applicationDate","authorizationDate","startDate","endDate","awardDate");
+    static D publicMetadata(D row,String subtype){
+        return row.o(subtype).select(SUBTYPE_FIELDS.get(subtype).toArray(String[]::new));
+    }
     final Store store;
     final Records records;
     record Outcome(String action,D record,D issue,boolean indexed){}
@@ -223,7 +226,7 @@ final class Governance {
         String title=clean(raw.s("title"),700);
         if(title.isBlank())throw ApiError.field("title","A title is required.");
         String subtype=kind.toLowerCase(Locale.ROOT);
-        D typed=raw.o(subtype).select(SUBTYPE_FIELDS.get(subtype).toArray(String[]::new)),precision=d();
+        D typed=publicMetadata(raw,subtype),precision=d();
         for(String key:DATE_FIELDS){
             if(!typed.containsKey(key))continue;
             String value=typed.s(key).strip(),resolution=date(value);

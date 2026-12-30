@@ -18,6 +18,11 @@ const admin=computed(()=>route.path.startsWith('/admin/'))
 const view=computed(()=>admin.value||(!full&&route.query.view==='network')?'network':route.query.view==='hotspots'?'hotspots':'overview')
 const tabs=[{id:'overview',label:'Overview'},{id:'hotspots',label:full?'Compare years':'Field hotspots'},{id:'network',label:'Collaboration network'}].filter(tab=>!full||tab.id!=='network')
 const dashboard=ref<Dashboard>(),hotspots=ref<HotTopics>(),network=ref<Network>()
+const coverage=computed(()=>dashboard.value?.paperCoverage)
+const metrics=[
+  ['abstracts','Abstract available'],['citations','Citation count reported'],
+  ['affiliations','Institution linked'],['linkedAuthors','At least one researcher linked']
+] as const
 const snapshot=computed(()=>dashboard.value??hotspots.value??network.value)
 const busy=ref(false),error=ref(''),inputError=ref(''),revision=ref(0)
 const catalogError=ref('')
@@ -190,7 +195,7 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
               </select></label>
             </template>
           </div>
-          <fieldset v-if="!full" class="analytics-types"><legend>Record types</legend>
+          <fieldset class="analytics-types"><legend>Record types</legend>
             <label v-for="(name,key) in recordTypes" :key="key"><input v-model="draft.types" :value="key" type="checkbox"> {{name}}</label>
           </fieldset>
           <p v-if="inputError||catalogError" class="errorbox" role="alert">{{inputError||catalogError}}</p>
@@ -211,11 +216,11 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
             <div v-if="full" class="stat"><strong>{{dashboard.authorMentions?.toLocaleString('en-US')}}</strong><span>Author credits</span></div>
             <div v-else class="stat"><strong>{{dashboard.scholarCount}}</strong><span>Researchers</span></div>
             <div class="stat"><strong>{{dashboard.institutionCount.toLocaleString('en-US')}}</strong><span>Institutions</span></div>
-            <div class="stat"><strong>{{dashboard.paperCitationCount.toLocaleString('en-US')}}</strong><span>Paper citations</span></div>
+            <div class="stat"><strong>{{dashboard.paperCoverage?.citations===0?'—':dashboard.paperCitationCount.toLocaleString('en-US')}}</strong><span>Paper citations</span></div>
           </div>
           <div class="analytics-pair">
             <section class="card">
-              <h2>{{full?'Records by source':'Records by type'}}</h2>
+              <h2 v-if="full">Records by source</h2>
               <ul v-if="full" class="type-bars">
                 <li v-for="entry in dashboard.sources" :key="entry.key">
                   <div class="between"><RouterLink :to="drill({sources:entry.key})">{{entry.key}}</RouterLink>
@@ -223,7 +228,8 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
                   <div class="bar-track" aria-hidden="true"><i :style="{width:percent(entry.count/Math.max(1,dashboard.achievementCount))}"></i></div>
                 </li>
               </ul>
-              <ul v-else class="type-bars">
+              <h2 :class="{'pad-top':full}">Records by type</h2>
+              <ul class="type-bars">
                 <li v-for="item in dashboard.byType" :key="item.type">
                   <div class="between">
                     <RouterLink v-if="item.count" :to="drill({types:item.type})">{{typeLabel(item.type)}}</RouterLink>
@@ -247,7 +253,18 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
               <p v-if="dashboard.undatedCount" class="small muted">{{dashboard.undatedCount}} records have no year.</p>
             </section>
           </div>
-          <p class="small muted"><template v-if="full">Each byline counts as one author credit. The same person can appear on multiple papers. Affiliations and fields reflect available metadata. </template>Each record counts once in the overview and once per assigned institution or field.
+          <section v-if="full&&coverage&&coverage.total" class="card coverage">
+            <h2>Paper metadata coverage</h2>
+            <p class="small muted">Across {{coverage.total.toLocaleString('en-US')}} papers in this selection. Reported counts include zero citations.</p>
+            <ul class="type-bars">
+              <li v-for="[key,name] in metrics" :key="key">
+                <div class="between"><span>{{name}}</span>
+                  <strong>{{coverage[key].toLocaleString('en-US')}} · {{percent(coverage[key]/coverage.total)}}</strong></div>
+                <div class="bar-track" aria-hidden="true"><i :style="{width:percent(coverage[key]/coverage.total)}"></i></div>
+              </li>
+            </ul>
+          </section>
+          <p class="small muted"><template v-if="full">Each byline counts as one author credit. A person may receive credit on several records. Rankings cover only reported affiliations and fields. </template>Each record counts once in the overview and once per assigned institution or field.
             {{dashboard.institutionAssignments}} institution assignments · {{dashboard.fieldAssignments}} field assignments.</p>
           <div class="analytics-pair">
             <StatsRanking title="Research field ranking" :list="dashboard.fields" :query="searchQuery" page-key="fieldPage" :route-query="route.query"/>
@@ -333,6 +350,8 @@ watch([researcherLookup,()=>draft.value.scholarId],([term,id],_old,onCleanup)=>{
 .analytics-controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5rem,1fr));gap:.8rem}
 .analytics-controls label{display:grid;align-content:start;gap:.25rem}
 .analytics-controls input,.analytics-controls select{width:100%;min-width:0}
+.coverage{margin-top:1rem}
+.coverage ul{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:1rem 2rem}
 .analytics-types{display:flex;flex-wrap:wrap;gap:.4rem 1.2rem;margin:1rem 0;padding:.45rem .75rem;border:1px solid #e5d9cc}
 .analytics-types label{display:inline-flex;align-items:center;gap:.3rem}
 .analytics-snapshot{overflow-wrap:anywhere}

@@ -10,10 +10,15 @@ final class Totals extends SimpleCollector {
     static final class Bucket {
         final String id,name;
         long count,citations;
+        int[] kinds;
         final NavigableMap<Integer,Long> years=new TreeMap<>();
         int[] bins;
         Bucket(String key,String label){id=key;name=label;}
-        void add(int year,long c){
+        void add(int year,long c,int kind){
+            if(kind!=0){
+                if(kinds==null)kinds=new int[Build.KINDS.size()];
+                kinds[kind]++;
+            }
             count++;citations+=c;
             if(year>0)years.merge(year,1L,Long::sum);
         }
@@ -37,7 +42,17 @@ final class Totals extends SimpleCollector {
             else for(int i=0;i<bins.length;i++)bins[i]+=other.bins[i];
         }
         List<D> trend(){return years.entrySet().stream().map(e->d("year",e.getKey(),"count",e.getValue())).toList();}
-        List<D> byType(){return List.of(d("type","PAPER","count",count));}
+        List<D> byType(){
+            var result=new ArrayList<D>();
+            long papers=count;
+            for(int i=1;i<Build.KINDS.size();i++){
+                int n=kinds==null?0:kinds[i];
+                papers-=n;
+                result.add(d("type",Build.KINDS.get(i),"count",n));
+            }
+            result.add(0,d("type","PAPER","count",papers));
+            return result;
+        }
         D item(String key,int rank){return d("rank",rank,key+"Id",id,"name",name,"achievementCount",count,
             "paperCitationCount",citations,"byType",byType(),"trend",trend());}
     }
@@ -72,7 +87,7 @@ final class Totals extends SimpleCollector {
             }
             return b;
         }
-        void add(int doc,int year,long c,boolean countsOnly,int slot,int width)throws IOException{
+        void add(int doc,int year,long c,int kind,boolean countsOnly,int slot,int width)throws IOException{
             if(countsOnly&&column!=null){
                 int code=Byte.toUnsignedInt(column[doc]);
                 if(code!=0)bucket(code-1).increment(slot,width);
@@ -84,7 +99,7 @@ final class Totals extends SimpleCollector {
                 if(column!=null)column[doc]=(byte)(ord+1);
                 Bucket b=bucket(ord);
                 if(countsOnly)b.increment(slot,width);
-                else {b.add(year,c);assignments++;}
+                else {b.add(year,c,kind);assignments++;}
             }
         }
         void slice(Group target,int from,int to,int base){
@@ -148,7 +163,9 @@ final class Totals extends SimpleCollector {
         void finish(){values=null;lookup=null;column=null;}
     }
     final Group field=new Group("field"),institution=new Group("institution"),source=new Group("source");
-    final Bucket all=new Bucket("all","Papers");
+    final Bucket all=new Bucket("all","Records");
+    final Bucket[] types={new Bucket("PAPER","Paper"),new Bucket("PATENT","Patent"),
+        new Bucket("PROJECT","Research project"),new Bucket("AWARD","Award")};
     private final boolean countsOnly;
     private final int firstYear,width;
     private boolean preload;
@@ -168,7 +185,7 @@ final class Totals extends SimpleCollector {
         var years=all.years;
         if(years.isEmpty())return 0;
         int span=years.lastKey()-years.firstKey()+1;
-        long groups=1L+field.map.size()+institution.map.size()+source.map.size();
+        long groups=1L+types.length+field.map.size()+institution.map.size()+source.map.size();
         return span<=512&&groups*span<=32768?span:0;
     }
     Totals facetCollector(){
@@ -187,6 +204,7 @@ final class Totals extends SimpleCollector {
                 for(var part:results){
                     part.release();
                     merged.all.mergeCounts(part.all);
+                    for(int i=0;i<types.length;i++)merged.types[i].mergeCounts(part.types[i]);
                     merged.field.mergeCounts(part.field);
                     merged.institution.mergeCounts(part.institution);
                     merged.source.mergeCounts(part.source);
@@ -199,16 +217,19 @@ final class Totals extends SimpleCollector {
         if(countsOnly&&width==0)throw new IllegalStateException("No year breakdown");
         var selected=new Totals(true);
         selected.all.count=all.between(from,to,firstYear);
+        for(int i=0;i<types.length;i++)selected.types[i].count=types[i].between(from,to,firstYear);
         field.slice(selected.field,from,to,firstYear);
         institution.slice(selected.institution,from,to,firstYear);
         source.slice(selected.source,from,to,firstYear);
         return selected;
     }
     long bylines,undated;
-    NumericDocValues years,refs,names;
+    long legacy,withCitations,withAbstract,withAffiliation,withLinkedAuthor;
+    NumericDocValues years,refs,names,catalog;
     public ScoreMode scoreMode(){return ScoreMode.COMPLETE_NO_SCORES;}
     protected void doSetNextReader(LeafReaderContext ctx)throws IOException{
         var r=ctx.reader();
+        catalog=DocValues.getNumeric(r,"catalog");
         if(!countsOnly||width>0)years=DocValues.getNumeric(r,"year");
         if(!countsOnly){refs=DocValues.getNumeric(r,"citations");names=DocValues.getNumeric(r,"bylines");}
         field.open(ctx,preload);institution.open(ctx,preload);source.open(ctx,preload);
@@ -218,23 +239,41 @@ final class Totals extends SimpleCollector {
         long c=0;
         if(years!=null&&years.advanceExact(doc))y=(int)years.longValue();
         int slot=width==0||y==0?-1:y-firstYear;
-        if(countsOnly)all.increment(slot,width);
-        else{
-            if(refs.advanceExact(doc))c=refs.longValue();
+        boolean known=catalog.advanceExact(doc);
+        int flags=known?(int)catalog.longValue():0;
+        int kind=flags&Build.KIND_MASK;
+        if(countsOnly){
+            all.increment(slot,width);
+            types[kind].increment(slot,width);
+        }else{
+            if(kind==0&&refs.advanceExact(doc)&&refs.longValue()>=0){
+                c=refs.longValue();
+                if(known)withCitations++;
+            }
+            if(!known)legacy++;
+            if(kind==0){
+                if((flags&Build.ABSTRACT)!=0)withAbstract++;
+                if((flags&Build.AFFILIATION)!=0)withAffiliation++;
+                if((flags&Build.LINKED_AUTHOR)!=0)withLinkedAuthor++;
+            }
             if(names.advanceExact(doc))bylines+=names.longValue();
             if(y==0)undated++;
-            all.add(y,c);
+            all.add(y,c,kind);
+            types[kind].add(y,c,kind);
         }
-        field.add(doc,y,c,countsOnly,slot,width);
-        institution.add(doc,y,c,countsOnly,slot,width);
-        source.add(doc,y,c,countsOnly,slot,width);
+        field.add(doc,y,c,kind,countsOnly,slot,width);
+        institution.add(doc,y,c,kind,countsOnly,slot,width);
+        source.add(doc,y,c,kind,countsOnly,slot,width);
     }
-    void release(){field.finish();institution.finish();source.finish();years=refs=names=null;}
-    D facets(){return d("types",List.of(d("key","PAPER","label","Paper","count",all.count)),
+    void release(){field.finish();institution.finish();source.finish();years=refs=names=catalog=null;}
+    D facets(){return d("types",Arrays.stream(types)
+        .filter(b->b.count>0).map(b->d("key",b.id,"label",b.name,"count",b.count)).toList(),
         "sources",source.facets(),"institutions",institution.facets(),"fields",field.facets(),"authors",List.of());}
     D dashboard(D q){
         int size=positive(q,"pageSize",10);
         return d("achievementCount",all.count,"paperCitationCount",all.citations,"scholarCount",0,"authorMentions",bylines,
+            "paperCoverage",legacy!=0?null:d("total",types[0].count,"citations",withCitations,"abstracts",withAbstract,
+                "affiliations",withAffiliation,"linkedAuthors",withLinkedAuthor),
             "institutionCount",institution.map.size(),"institutionAssignments",institution.assignments,"fieldAssignments",field.assignments,
             "undatedCount",undated,"byYear",all.trend(),"byType",all.byType(),"sources",source.facets(),
             "fields",field.ranking("",positive(q,"fieldPage",1),size),

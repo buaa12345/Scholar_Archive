@@ -2,6 +2,7 @@
 # Offline data only. Build the two staging packages without starting any deployment units.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+PYTHONPATH=deploy/full python3 -B -m unittest discover -s deploy/full/test -p 'test_*.py'
 stage=$(mktemp -d)
 trap 'if [[ -n "${pid:-}" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi; rm -rf -- "$stage"' EXIT
 bash deploy/full/build.sh "$stage/full"
@@ -9,6 +10,7 @@ bash deploy/demo/build.sh "$stage/full" "$stage/demo"
 cp="$stage/full/classes:$stage/full/lib/*"
 javac --release 17 -cp "$cp" -d "$stage/full/classes" deploy/full/test/*.java
 java -cp "$cp" asap.SourceCheck
+java -cp "$cp" asap.MixedCheck "$stage/mixed"
 java -Xmx512m -cp "$cp" asap.SearchCheck "$stage/synthetic" build
 java -Xmx512m -cp "$cp" asap.SearchCheck "$stage/compact" build compact
 node deploy/full/test/burst.mjs "$cp" "$stage/synthetic"
@@ -28,7 +30,7 @@ for attempt in {1..40}; do
     curl -fsS http://127.0.0.1:25441/healthz | python3 deploy/full/verify.py --health "$stage/$fixture.json"
     echo '{"total":34,"time":"2026-01-01 10:02:00"}' > "$stage/current.json"
     python3 deploy/full/verify.py --progress "$stage/current.json" "$stage/$fixture.json" |
-      python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["counterDifference"]==2 and d["timestampDifferenceSeconds"]==120'
+      python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["ingestScope"]=="PAPER" and d["counterDifference"] is None and d["timestampDifferenceSeconds"]==120'
     exit 0
   fi
   sleep 0.5

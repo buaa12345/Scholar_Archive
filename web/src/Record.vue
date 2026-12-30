@@ -64,7 +64,7 @@ async function copy(){
           <p class="small muted">{{referenceNames(record.institutions)}} · {{referenceNames(record.fields)}}</p>
           <section class="abstract"><h2>Abstract</h2><p class="preline">{{record.abstractText||'No abstract available.'}}</p></section>
           <section class="section-gap"><h2>{{typeLabel(record.type)}} metadata</h2>
-            <dl class="kv"><template v-for="field in details" :key="field.key"><dt>{{field.label}}</dt><dd>{{field.value??'—'}}</dd></template></dl>
+            <dl class="kv"><template v-for="field in details" :key="field.key"><dt>{{field.label}}</dt><dd>{{field.value??(field.key==='citationCount'?'Not reported':'—')}}</dd></template></dl>
           </section>
           <div class="form-actions"><button type="button" @click="copy">Copy citation</button>
             <RouterLink v-if="discover&&record.type==='PAPER'" :to="mapLink(record)">Explore in Academic Galaxy</RouterLink>
